@@ -7,6 +7,7 @@ mechanic_scores), проверяются целиком: имена колоно
 """
 
 from datetime import date, timedelta
+from typing import ClassVar
 
 import pytest
 
@@ -80,27 +81,45 @@ class FakeDB:
         ]
         return len(ids)
 
-    # Обновления идут напрямую через клиента — повторяем цепочку вызовов.
+    # Обновления и удаления идут напрямую через клиента — повторяем цепочку.
     def client(self):
         return self
 
     def table(self, name):
         self._table = name
+        self._mode = None
+        self._payload = None
+        self._conditions = []
         return self
 
     def update(self, payload):
+        self._mode = "update"
         self._payload = payload
         return self
 
-    def eq(self, column, value):
-        self._eq = (column, value)
+    def delete(self):
+        self._mode = "delete"
         return self
 
+    def eq(self, column, value):
+        self._conditions.append((column, lambda v, value=value: v == value))
+        return self
+
+    def in_(self, column, values):
+        self._conditions.append((column, lambda v, values=list(values): v in values))
+        return self
+
+    def _matches(self, row):
+        return all(check(row.get(column)) for column, check in self._conditions)
+
     def execute(self):
-        column, value = self._eq
-        for row in self.tables.get(self._table, []):
-            if row.get(column) == value:
-                row.update(self._payload)
+        rows = self.tables.get(self._table, [])
+        if self._mode == "delete":
+            self.tables[self._table] = [r for r in rows if not self._matches(r)]
+        else:
+            for row in rows:
+                if self._matches(row):
+                    row.update(self._payload)
         return self
 
 
@@ -169,6 +188,85 @@ def test_stage_signals_is_idempotent_within_a_day(db):
 
 
 # ---------------------------------------------------------------------------
+# classify
+# ---------------------------------------------------------------------------
+
+
+class StubClassifier:
+    """Возвращает заранее заданный ответ и считает вызовы."""
+
+    calls: ClassVar[list[tuple[str, str]]] = []
+
+    def __init__(self, llm=None):
+        StubClassifier.calls = []
+
+    def classify_game(self, *, name, description, tags):
+        StubClassifier.calls.append(("game", name))
+        return {
+            "mechanics": [
+                {"slug": "merge", "confidence": 0.9},
+                {"slug": "нет-такого", "confidence": 0.9},
+            ],
+            "themes": [{"slug": "cozy", "confidence": 0.6}],
+            "visual_style": "unknown",
+            "session_shape": "unknown",
+            "taxonomy_gap": "не хватает записи про уход за растениями",
+        }
+
+    def classify_post(self, *, title, body, subreddit):
+        StubClassifier.calls.append(("post", title))
+        return {
+            "mechanics": [{"slug": "cozy-sim", "confidence": 0.8}],
+            "themes": [],
+            "visual_style": "unknown",
+            "session_shape": "unknown",
+            "taxonomy_gap": "",
+        }
+
+
+def test_stage_classify_marks_games_once_and_replaces_alias_tags(db, monkeypatch):
+    monkeypatch.setattr(daily, "Classifier", StubClassifier)
+    monkeypatch.setattr(
+        daily,
+        "taxonomy_index",
+        lambda: {"merge": 10, "cozy": 20, "cozy-sim": 30},
+    )
+
+    db.tables["games"] = [
+        {"id": 1, "name": "Уже размеченная", "short_desc": "", "steam_tags": []},
+        {"id": 2, "name": "Новая игра", "short_desc": "про слияние", "steam_tags": ["Merge"]},
+    ]
+    db.tables["game_taxonomy"] = [{"game_id": 1, "taxonomy_id": 10, "confidence": 0.9}]
+    db.tables["game_signals"] = []
+    # Пост со спросом уже размечен по алиасам — и это НЕ должно мешать
+    # классификатору его посмотреть.
+    db.tables["reddit_posts"] = [
+        _post(5, 1, "i wish there was a game about tending plants", demand=True)
+    ]
+    db.tables["reddit_post_taxonomy"] = [
+        {"post_id": 5, "taxonomy_id": 10, "confidence": 0.5, "source": "alias"}
+    ]
+
+    stats = daily.stage_classify(D)
+
+    assert stats["games"] == 1
+    assert stats["posts"] == 1
+    assert [kind for kind, _ in StubClassifier.calls] == ["game", "post"]
+    # Уже размеченную игру второй раз не классифицируем — это прямая экономия.
+    assert ("game", "Уже размеченная") not in StubClassifier.calls
+
+    game_links = db.written["game_taxonomy"]
+    # Slug вне справочника отбрасывается молча: справочник закрытый.
+    assert {link["taxonomy_id"] for link in game_links} == {10, 20}
+    assert next(link for link in game_links if link["taxonomy_id"] == 10)["is_primary"]
+
+    # Разметка модели заменила алиасную, а не легла рядом с ней.
+    final = db.tables["reddit_post_taxonomy"]
+    assert {(r["post_id"], r["taxonomy_id"]) for r in final} == {(5, 30)}
+    assert stats["gaps"] == ["не хватает записи про уход за растениями"]
+
+
+# ---------------------------------------------------------------------------
 # competition
 # ---------------------------------------------------------------------------
 
@@ -212,6 +310,7 @@ def _post(post_id, days_ago, title, demand=False):
     return {
         "id": post_id,
         "post_id": f"t3_{post_id}",
+        "subreddit": "gamingsuggestions",
         "title": title,
         "body": "",
         "created_at_utc": (D - timedelta(days=days_ago)).isoformat() + "T10:00:00+00:00",

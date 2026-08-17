@@ -507,21 +507,34 @@ def stage_classify(today: date) -> dict[str, Any]:
     upsert("game_taxonomy", links, on_conflict="game_id,taxonomy_id")
 
     # --- посты со спросом --------------------------------------------------
-    done = {int(r["post_id"]) for r in select_all("reddit_post_taxonomy", "post_id")}
-    posts = [
-        p
-        for p in select_all(
-            "reddit_posts",
-            "id,title,body,subreddit,created_at_utc",
-            filters={"is_demand": True},
-            gte={"created_at_utc": _iso(today - timedelta(days=30))},
-            order="created_at_utc",
-            desc=True,
-        )
-        if int(p["id"]) not in done
-    ][: int(limits.get("classify_demand_posts_per_run", 80))]
+    candidates = select_all(
+        "reddit_posts",
+        "id,title,body,subreddit,created_at_utc",
+        filters={"is_demand": True},
+        gte={"created_at_utc": _iso(today - timedelta(days=30))},
+        order="created_at_utc",
+        desc=True,
+    )
+    # Разметка по алиасам есть почти у каждого поста, поэтому «уже размечен»
+    # надо считать только по строкам от модели — иначе классификатор не
+    # получит ни одного поста и контур спроса будет тихо пустым.
+    done: set[int] = set()
+    if candidates:
+        done = {
+            int(r["post_id"])
+            for r in select_all(
+                "reddit_post_taxonomy",
+                "post_id,source",
+                filters={"source": "llm"},
+                gte={"post_id": min(int(p["id"]) for p in candidates)},
+            )
+        }
+    posts = [p for p in candidates if int(p["id"]) not in done][
+        : int(limits.get("classify_demand_posts_per_run", 80))
+    ]
 
     post_links: list[dict[str, Any]] = []
+    classified_posts: list[int] = []
     if not stats["partial"]:
         for post in posts:
             try:
@@ -544,8 +557,17 @@ def stage_classify(today: date) -> dict[str, Any]:
                     result, slug_to_id, "post_id", int(post["id"]), with_primary=False
                 )
             )
+            classified_posts.append(int(post["id"]))
             stats["posts"] += 1
 
+    # У постов со спросом разметка модели ЗАМЕНЯЕТ алиасную, а не дополняет.
+    # «Надоели рогалики, хочу что-то спокойное про растения» по алиасам даёт
+    # roguelite — то есть ровно то, чего человек НЕ хочет. В подсчёте
+    # упоминаний это терпимо, в компоненте спроса — нет.
+    if classified_posts:
+        client().table("reddit_post_taxonomy").delete().in_(
+            "post_id", classified_posts
+        ).eq("source", "alias").execute()
     upsert("reddit_post_taxonomy", post_links, on_conflict="post_id,taxonomy_id")
 
     # Кандидаты в справочник — только в лог прогона. Автоматически в YAML

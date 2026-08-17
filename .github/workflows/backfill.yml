@@ -1,0 +1,57 @@
+name: backfill
+
+# Разовая операция: восстановление истории Steam за 120 дней.
+# Запускается только руками. В облаке, а не локально, по трём причинам:
+# час работы, лимиты Steam считаются по IP, и никакой антивирус не лезет
+# в HTTPS.
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "Сколько игр восстановить (пусто = из steam.yaml)"
+        required: false
+        default: ""
+      days:
+        description: "Глубина в днях (пусто = 120)"
+        required: false
+        default: ""
+      dry_run:
+        description: "Только показать, ничего не писать"
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: game-scout-backfill
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    # Восстановление идёт по игре за раз с уважением к rate limit Steam.
+    timeout-minutes: 300
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pipeline/requirements.txt
+
+      - name: Установить зависимости
+        run: pip install -r pipeline/requirements.txt
+
+      - name: Восстановление истории
+        working-directory: pipeline
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          ARGS=""
+          if [ -n "${{ inputs.limit }}" ]; then ARGS="$ARGS --limit ${{ inputs.limit }}"; fi
+          if [ -n "${{ inputs.days }}" ]; then ARGS="$ARGS --days ${{ inputs.days }}"; fi
+          if [ "${{ inputs.dry_run }}" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          python -m gamescout.jobs.backfill $ARGS

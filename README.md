@@ -29,6 +29,8 @@ TASKS.md               пошаговый план доработки
 
 ## Быстрый старт
 
+Подробная инструкция со всеми ключами и деплоем — в [DEPLOY.md](DEPLOY.md).
+
 ```bash
 # 1. БД
 #    Создать проект в Supabase, применить supabase/migrations/*.sql по порядку
@@ -36,14 +38,17 @@ TASKS.md               пошаговый план доработки
 # 2. Пайплайн
 cp .env.example .env      # заполнить ключи
 make install
-make test                 # 24 теста, должны быть зелёные
+make test                 # 63 теста, должны быть зелёные
 make sync-taxonomy        # залить справочник механик в БД
-make backfill             # восстановить 120 дней истории Steam
+make backfill-dry         # пробное восстановление истории, без записи в БД
+make backfill             # восстановить 120 дней истории Steam (около часа)
 make daily-steam          # первый сбор
 
 # 3. Веб
 cd web && npm install && npm run dev
 ```
+
+На Windows `make` обычно нет — прямые команды перечислены в DEPLOY.md.
 
 Интерфейс без данных можно посмотреть сразу: `http://localhost:3000/preview` —
 витрина на выдуманных данных, в БД не ходит.

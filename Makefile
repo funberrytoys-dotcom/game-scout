@@ -1,6 +1,8 @@
-.PHONY: install test lint sync-taxonomy daily daily-steam backfill web-dev web-build
+.PHONY: install test lint sync-taxonomy daily daily-steam backfill backfill-dry web-dev web-build
 
-PY := python3
+# На Windows интерпретатор зовётся python, а самого make может не быть вовсе —
+# прямые команды на этот случай собраны в DEPLOY.md.
+PY ?= python3
 PIPELINE := pipeline
 
 install:
@@ -26,6 +28,11 @@ daily-steam:
 
 backfill:
 	cd $(PIPELINE) && $(PY) -m gamescout.jobs.backfill
+
+# Пробный прогон без записи в БД: посмотреть, осмысленные ли данные,
+# прежде чем занимать час.
+backfill-dry:
+	cd $(PIPELINE) && $(PY) -m gamescout.jobs.backfill --limit 20 --dry-run
 
 web-dev:
 	cd web && npm run dev
