@@ -1083,6 +1083,8 @@ def stage_chief_analyst(today: date) -> dict[str, Any]:
         limit=60,
     )
 
+    demand_tags = _taxonomy_tags(demand_posts)
+
     prototypes_this_week = len(
         select_all(
             "decisions",
@@ -1202,14 +1204,11 @@ def stage_chief_analyst(today: date) -> dict[str, Any]:
         report = next(
             (report_by_game[gid] for gid in candidates if gid in report_by_game), None
         )
-        unmet = max(
-            (
-                agg.as_float((insights.get(gid) or {}).get("unmet_need_strength"))
-                for gid in candidates
-                if insights.get(gid)
-            ),
-            default=None,
-        )
+        strengths = [
+            agg.as_float((insights.get(gid) or {}).get("unmet_need_strength"))
+            for gid in candidates
+        ]
+        unmet = max([s for s in strengths if s is not None], default=None)
 
         build_prior = taxonomy.get(taxonomy_id, {}).get("build_prior")
         buildability = buildability_to_unit(
@@ -1234,9 +1233,23 @@ def stage_chief_analyst(today: date) -> dict[str, Any]:
             skipped.append(f"{item.get('title')}: не из чего считать балл")
             continue
 
-        scored.append({"item": item, "taxonomy_id": taxonomy_id, "result": result,
-                       "report": report, "source_ids": source_ids or candidates[:5],
-                       "mech": mech})
+        scored.append(
+            {
+                "item": item,
+                "taxonomy_id": taxonomy_id,
+                "result": result,
+                "report": report,
+                "source_ids": source_ids or candidates[:5],
+                "mech": mech,
+                # Именно те посты, по которым видно спрос на эту механику.
+                # Через месяц без ссылок будет не понять, откуда взялся вывод.
+                "posts": [
+                    p
+                    for p in demand_posts
+                    if taxonomy_id in demand_tags.get(int(p["id"]), set())
+                ][:5],
+            }
+        )
 
     scored.sort(key=lambda s: -s["result"]["score"])
 
@@ -1288,7 +1301,7 @@ def stage_chief_analyst(today: date) -> dict[str, Any]:
                     ],
                     "reddit": [
                         {"title": p["title"], "permalink": p.get("permalink")}
-                        for p in demand_posts[:5]
+                        for p in entry["posts"]
                     ],
                     "watchlist": verdict.get("watchlist", []),
                     "rejected_note": verdict.get("rejected_note"),

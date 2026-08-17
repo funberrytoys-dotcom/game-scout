@@ -75,7 +75,33 @@ class FakeDB:
 
     def delete_ids(self, table, column, ids):
         self.deleted.setdefault(table, []).extend(ids)
+        self.tables[table] = [
+            r for r in self.tables.get(table, []) if r.get(column) not in ids
+        ]
         return len(ids)
+
+    # Обновления идут напрямую через клиента — повторяем цепочку вызовов.
+    def client(self):
+        return self
+
+    def table(self, name):
+        self._table = name
+        return self
+
+    def update(self, payload):
+        self._payload = payload
+        return self
+
+    def eq(self, column, value):
+        self._eq = (column, value)
+        return self
+
+    def execute(self):
+        column, value = self._eq
+        for row in self.tables.get(self._table, []):
+            if row.get(column) == value:
+                row.update(self._payload)
+        return self
 
 
 @pytest.fixture
@@ -86,6 +112,10 @@ def db(monkeypatch):
     monkeypatch.setattr(daily, "upsert_returning", fake.upsert_returning)
     monkeypatch.setattr(daily, "insert_rows", fake.insert_rows)
     monkeypatch.setattr(daily, "delete_ids", fake.delete_ids)
+    monkeypatch.setattr(daily, "client", fake.client)
+    # Ни одна из проверяемых стадий не должна создавать клиента Anthropic:
+    # если создаст — тест упадёт на отсутствующем ключе, и это правильно.
+    monkeypatch.setattr(daily, "_llm", lambda: None)
     return fake
 
 
@@ -278,6 +308,272 @@ def test_stage_mechanic_scores_combines_steam_and_reddit(db):
     assert rows[11]["is_significant"] is False
     # Истории нет — статус «new», выдуманного роста не появляется.
     assert rows[10]["status"] == "new"
+
+
+def test_stage_chief_analyst_scores_ranks_and_keeps_evidence(db, monkeypatch):
+    _radar_fixture(db)
+
+    class StubAnalyst:
+        def __init__(self, llm=None):
+            pass
+
+        def decide(self, **kwargs):
+            self.seen = kwargs
+            return {
+                "opportunities": [
+                    {
+                        "title": "Автоматизация в уютной обёртке",
+                        "taxonomy_slug": "merge",
+                        "decision": "prototype",
+                        "reasoning": "растёт и ниша свободна",
+                        "risk": "может оказаться сезонным всплеском",
+                        "source_game_names": ["Tiny Merge Farm"],
+                    },
+                    {
+                        "title": "Механика вне справочника",
+                        "taxonomy_slug": "no-such-slug",
+                        "decision": "watch",
+                        "reasoning": "…",
+                        "risk": "…",
+                    },
+                ],
+                "watchlist": ["fishing"],
+                "rejected_note": "остальное не прошло порог объёма",
+            }
+
+    monkeypatch.setattr(daily, "ChiefAnalyst", StubAnalyst)
+
+    stats = daily.stage_chief_analyst(D)
+
+    assert stats["opportunities"] == 1
+    # Slug вне закрытого справочника отбрасывается, а не создаёт новую сущность.
+    assert any("вне справочника" in s for s in stats["skipped"])
+    row = db.written["opportunities"][0]
+    assert row["rank"] == 1
+    assert row["date"] == D.isoformat()
+    # Балл считает код, а не модель.
+    assert 0 < row["opportunity_score"] <= 100
+    assert row["suggested_decision"] in ("watch", "research", "prototype")
+    # Компоненты хранятся в той же шкале 0..100, что и итог.
+    assert row["competition_score"] == pytest.approx(70.0)
+    # Evidence должен позволять через месяц восстановить, откуда вывод.
+    assert row["evidence"]["games"][0]["steam_appid"] == 555
+    assert row["evidence"]["reddit"][0]["permalink"].startswith("https://")
+    assert row["evidence"]["model_decision"] == "prototype"
+
+
+def test_stage_chief_analyst_caps_prototype_when_slot_is_spent(db, monkeypatch):
+    _radar_fixture(db)
+    db.tables["decisions"] = [
+        {
+            "id": 1,
+            "opportunity_id": 99,
+            "decision": "prototype",
+            "decided_at": (D - timedelta(days=2)).isoformat(),
+        }
+    ]
+
+    class StubAnalyst:
+        def __init__(self, llm=None):
+            pass
+
+        def decide(self, **kwargs):
+            return {
+                "opportunities": [
+                    {
+                        "title": "Что угодно",
+                        "taxonomy_slug": "merge",
+                        "decision": "prototype",
+                        "reasoning": "…",
+                        "risk": "…",
+                    }
+                ],
+                "watchlist": [],
+                "rejected_note": "",
+            }
+
+    monkeypatch.setattr(daily, "ChiefAnalyst", StubAnalyst)
+
+    stats = daily.stage_chief_analyst(D)
+
+    assert stats["prototype_slots_left"] == 0
+    # Недельный лимит выбран — сильнее RESEARCH сегодня выдать нельзя.
+    assert db.written["opportunities"][0]["suggested_decision"] == "research"
+
+
+def test_stage_chief_analyst_quiet_day_writes_nothing(db, monkeypatch):
+    _radar_fixture(db)
+    for row in db.tables["mechanic_snapshots"]:
+        row["is_significant"] = False
+
+    monkeypatch.setattr(
+        daily, "ChiefAnalyst", lambda llm=None: pytest.fail("модель не должна вызываться")
+    )
+
+    stats = daily.stage_chief_analyst(D)
+
+    assert stats["opportunities"] == 0
+    assert "opportunities" not in db.written
+
+
+def _radar_fixture(db):
+    """Полный набор данных одного дня: механика, игра, отчёт, спрос."""
+    db.tables["taxonomy"] = [
+        {"id": 10, "slug": "merge", "label": "Merge", "kind": "mechanic",
+         "build_prior": 9, "aliases": ["merge game"], "active": True},
+    ]
+    db.tables["mechanic_snapshots"] = [
+        {
+            "taxonomy_id": 10,
+            "date": D.isoformat(),
+            "trend_score": 82.0,
+            "status": "rising",
+            "steam_score": 0.9,
+            "reddit_score": 0.8,
+            "competition_score": 0.7,
+            "steam_games_n": 3,
+            "reddit_mentions": 40,
+            "reddit_demand_n": 12,
+            "is_significant": True,
+            "notes": "",
+        }
+    ]
+    db.tables["games"] = [
+        {
+            "id": 1,
+            "steam_appid": 555,
+            "name": "Tiny Merge Farm",
+            "url": "https://store.steampowered.com/app/555/",
+            "steam_tags": ["Merge", "Cozy"],
+            "release_date": (D - timedelta(days=10)).isoformat(),
+            "short_desc": "",
+            "price_cents": 499,
+        }
+    ]
+    db.tables["game_taxonomy"] = [{"game_id": 1, "taxonomy_id": 10}]
+    db.tables["game_signals"] = [
+        {
+            "game_id": 1,
+            "date": D.isoformat(),
+            "velocity_7d": 120,
+            "velocity_pct": 0.99,
+            "days_since_release": 10,
+            "is_anomaly": True,
+            "anomaly_reason": "1200 отзывов, velocity_7d=120/день",
+        }
+    ]
+    db.tables["game_snapshots"] = [
+        {"game_id": 1, "date": D.isoformat(), "reviews_total": 1200,
+         "positive_percent": 93}
+    ]
+    db.tables["clone_reports"] = [
+        {
+            "id": 7,
+            "game_id": 1,
+            "date": D.isoformat(),
+            "buildability": 9,
+            "differentiation": 0.8,
+            "disqualified": False,
+            "core_loop": "собрать → слить → улучшить",
+            "abstract_pattern": "collect → merge → automate",
+            "concepts": [],
+            "prototype_days_min": 2,
+            "prototype_days_max": 4,
+        }
+    ]
+    db.tables["review_insights"] = [
+        {"game_id": 1, "date": D.isoformat(), "unmet_need_strength": 0.7,
+         "requested_features": ["больше уровней"]}
+    ]
+    posts = [
+        {
+            "id": 900 + i,
+            "title": f"looking for a merge game #{i}",
+            "subreddit": "gamingsuggestions",
+            "permalink": f"https://reddit.com/r/gamingsuggestions/{i}",
+            "demand_phrase": "looking for a game like",
+            "created_at_utc": (D - timedelta(days=1)).isoformat() + "T10:00:00+00:00",
+            "is_demand": True,
+        }
+        for i in range(3)
+    ]
+    db.tables["reddit_posts"] = posts
+    db.tables["reddit_post_taxonomy"] = [
+        {"post_id": p["id"], "taxonomy_id": 10, "confidence": 0.5, "source": "alias"}
+        for p in posts
+    ]
+    db.tables["decisions"] = []
+    db.tables["opportunities"] = []
+
+
+# ---------------------------------------------------------------------------
+# predictions
+# ---------------------------------------------------------------------------
+
+
+def test_stage_predictions_fixes_external_observable(db):
+    _radar_fixture(db)
+    db.tables["competition_snapshots"] = [
+        {"taxonomy_id": 10, "date": D.isoformat(), "releases_90d": 30}
+    ]
+    db.tables["predictions"] = []
+
+    stats = daily.stage_predictions(D)
+
+    made = db.written["predictions"]
+    assert stats["made"] == 2
+    horizons = {row["horizon_days"]: row for row in made}
+    assert set(horizons) == {7, 30}
+    for row in made:
+        # Прогноз обязан фиксировать ВНЕШНЕЕ событие, а не собственный балл.
+        assert row["observable"]["metric"] in (
+            "reddit_demand_posts",
+            "new_games_with_1000_reviews",
+        )
+        assert row["observable"]["op"] == ">="
+        assert row["resolve_on"] > row["made_on"]
+    # 12 постов со спросом сейчас — порог обязан быть заметно выше.
+    assert horizons[7]["observable"]["value"] >= 14
+
+
+def test_stage_predictions_resolves_by_facts_not_by_own_score(db):
+    _radar_fixture(db)
+    db.tables["competition_snapshots"] = []
+    db.tables["predictions"] = [
+        {
+            "id": 1,
+            "taxonomy_id": 10,
+            "made_on": (D - timedelta(days=7)).isoformat(),
+            "horizon_days": 7,
+            "resolve_on": D.isoformat(),
+            "observable": {"metric": "reddit_demand_posts", "op": ">=", "value": 2},
+            "outcome": "pending",
+        },
+        {
+            "id": 2,
+            "taxonomy_id": 10,
+            "made_on": (D - timedelta(days=30)).isoformat(),
+            "horizon_days": 30,
+            "resolve_on": D.isoformat(),
+            "observable": {
+                "metric": "new_games_with_1000_reviews",
+                "op": ">=",
+                "value": 5,
+                "reviews_threshold": 1000,
+            },
+            "outcome": "pending",
+        },
+    ]
+
+    stats = daily.stage_predictions(D)
+
+    assert stats["resolved"] == 2
+    resolved = {r["id"]: r for r in db.tables["predictions"] if "outcome" in r}
+    # Три поста со спросом за неделю — прогноз «не меньше двух» подтвердился.
+    assert resolved[1]["outcome"] == "correct"
+    assert resolved[1]["observed_value"]["value"] == 3
+    # Одна игра с 1200 отзывов против обещанных пяти — не подтвердился.
+    assert resolved[2]["outcome"] == "wrong"
 
 
 def test_stage_mechanic_scores_uses_history_for_status(db):
