@@ -1,0 +1,63 @@
+# Reddit collector.
+#
+# Нужен зарегистрированный OAuth-скрипт (script app). Лимит free tier —
+# 100 запросов в минуту на клиента, для суточного сбора с запасом.
+#
+# ВАЖНО: НЕ пользуемся поиском Reddit — он релевантностный, не полный
+# и пропускает посты. Тянем /new у каждого сабреддита и индексируем локально.
+# Pushshift публично мёртв, историю глубже листания /new не достать.
+
+auth:
+  # значения из переменных окружения, здесь только имена
+  client_id_env: REDDIT_CLIENT_ID
+  client_secret_env: REDDIT_CLIENT_SECRET
+  user_agent: "game-scout/0.1 by u/YOURNAME"
+
+collection:
+  listing: new
+  posts_per_subreddit: 500      # на первом проходе ~1000 (лимит листинга)
+  fetch_comments: false          # на MVP не нужны, дорого по запросам
+  min_score_to_store: 0
+
+subreddits:
+  - gamedev
+  - IndieGaming
+  - indiegames
+  - Steam
+  - AndroidGaming
+  - iosgaming
+  - MobileGaming
+  - CozyGamers
+  - Incremental_Games
+  - roguelites
+  - WebGames
+  - gamingsuggestions
+  - ShouldIbuythisgame
+  - tipofmyjoystick
+  - patientgamers
+  - SteamDeck
+
+# Фразы неудовлетворённого спроса. Основная ценность Reddit-контура —
+# не популярность, а то, чего игрокам не хватает.
+demand_patterns:
+  - "i wish there was a game"
+  - "looking for a game like"
+  - "does anyone know a game where"
+  - "why hasn't anyone made"
+  - "why has nobody made"
+  - "any games with"
+  - "are there any games"
+  - "i love .* but hate"
+  - "is there a game that"
+  - "recommend me a game"
+  - "need a game where"
+  - "game that lets me"
+
+# Эти сабреддиты дают много шума вида «что поиграть», но именно там
+# формулируется спрос — поэтому фильтруем по паттернам, а не по сабреддиту.
+noise_filters:
+  min_title_length: 20
+  drop_flairs:
+    - Meme
+    - Shitpost
+    - Screenshot Saturday

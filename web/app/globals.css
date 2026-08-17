@@ -1,0 +1,48 @@
+@import "tailwindcss";
+
+/* Палитра из dataviz-гайдлайна, тёмный режим.
+   Значения выбраны под тёмную поверхность и провалидированы как набор:
+   цвет никогда не несёт смысл в одиночку — у каждого статуса есть подпись. */
+@theme {
+  --color-plane: #0d0d0d;        /* фон страницы */
+  --color-surface: #1a1a19;      /* поверхность карточки и графика */
+  --color-ink: #ffffff;          /* основной текст */
+  --color-ink-2: #c3c2b7;        /* вторичный текст */
+  --color-muted: #898781;        /* оси, подписи */
+  --color-grid: #2c2c2a;         /* сетка-волосок */
+  --color-axis: #383835;         /* базовая линия */
+  --color-hairline: rgba(255, 255, 255, 0.1);
+
+  /* категориальные слоты (тёмные ступени) */
+  --color-s1: #3987e5;
+  --color-s2: #d95926;
+  --color-s3: #199e70;
+
+  /* статусы — зарезервированы, не используются как «серия 4» */
+  --color-good: #0ca30c;
+  --color-warning: #fab219;
+  --color-serious: #ec835a;
+  --color-critical: #d03b3b;
+
+  /* порядковая лестница статусов механики: на тёмном ярче = выше */
+  --color-rank-1: #184f95;
+  --color-rank-2: #2a78d6;
+  --color-rank-3: #5598e7;
+  --color-rank-4: #9ec5f4;
+}
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  background: var(--color-plane);
+  color: var(--color-ink);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Колонки чисел должны выравниваться по вертикали. */
+.tabular {
+  font-variant-numeric: tabular-nums;
+}

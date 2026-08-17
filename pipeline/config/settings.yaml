@@ -1,0 +1,39 @@
+# Общие настройки пайплайна.
+
+run:
+  timezone: Europe/Moscow
+  daily_at: "03:00"
+  weekly_on: sunday
+  weekly_at: "04:00"
+
+stages:
+  steam: true
+  reddit: true
+  trends: false        # см. CLAUDE.md — официальный API в alpha, pytrends нерабочий
+  competition: true
+  clone_hunter: true
+  chief_analyst: true
+
+llm:
+  # Классификация — дешёвая модель, большой объём.
+  classifier_model: claude-haiku-4-5
+  # Разбор отзывов и Clone Hunter — сильная модель, малый объём.
+  analyst_model: claude-sonnet-4-5
+  max_daily_cost_usd: 5.0
+  # Если бюджет исчерпан — пайплайн доходит до конца, но пропускает
+  # LLM-стадии и помечает прогон как partial.
+  hard_stop_on_budget: true
+
+limits:
+  # Clone Hunter запускается только на аномалиях — экономит токены.
+  clone_hunter_top_n: 15
+  review_mining_top_n: 25
+  reviews_per_game: 200
+  max_opportunities_per_day: 5
+  # Не больше одного PROTOTYPE в неделю: 100+ «возможностей» в месяц
+  # маленькая команда не переварит, а неограниченный лимит обесценивает статус.
+  max_prototype_decisions_per_week: 1
+
+logging:
+  level: INFO
+  format: json

@@ -1,0 +1,54 @@
+# Steam collector.
+#
+# Официальных ключей не требуется. Все эндпоинты публичные, но неофициальные:
+#   appreviews : https://store.steampowered.com/appreviews/{appid}?json=1
+#   appdetails : https://store.steampowered.com/api/appdetails?appids={appid}
+#   search     : https://store.steampowered.com/search/?...&infinite=1
+#
+# Лимиты жёсткие: appdetails примерно 200 запросов / 5 минут на IP.
+# Превышение — 429 и временный бан IP. Держим consервативный rate limit.
+
+http:
+  user_agent: "game-scout/0.1 (+https://github.com/YOURNAME/game-scout)"
+  requests_per_minute: 30
+  timeout_seconds: 20
+  max_retries: 4
+  backoff_base_seconds: 2
+
+discovery:
+  # Откуда берём кандидатов в отслеживание.
+  new_releases_days: 60
+  include_unreleased_days_ahead: 90   # Popular Upcoming: followers — опережающий сигнал
+  max_new_games_per_run: 400
+  # Игнорируем шлак, который забивает выборку.
+  min_reviews_to_track: 10
+  exclude_tags:
+    - Sexual Content
+    - Nudity
+    - NSFW
+
+reviews:
+  # Для майнинга берём свежие отзывы.
+  filter: recent
+  language: all
+  num_per_page: 100
+  purchase_type: all
+
+backfill:
+  # КЛЮЧЕВАЯ ВЕЩЬ. У каждого отзыва есть timestamp_created, поэтому кривую
+  # «отзывов в день» можно восстановить задним числом и стартовать с готовой
+  # историей вместо того, чтобы ждать две недели накопления дельт.
+  enabled: true
+  days: 120
+  # Полный проход по отзывам делаем только для игр с разумным объёмом,
+  # иначе выкачивание сотен тысяч отзывов упрётся в лимиты.
+  max_reviews_per_game: 20000
+
+anomaly:
+  # Цель системы — маленькая игра с аномальным ростом, а не очередной хит.
+  max_reviews_total: 10000
+  min_velocity_7d: 25             # отзывов в сутки в среднем за неделю
+  min_positive_percent: 80
+  max_days_since_release: 45
+  # Либо просто верхний перцентиль скорости внутри когорты дня.
+  velocity_percentile: 0.95

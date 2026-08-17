@@ -1,0 +1,26 @@
+[project]
+name = "game-scout-pipeline"
+version = "0.1.0"
+requires-python = ">=3.11"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+ignore = [
+  "E501",    # длина строки — форматтер, а не линтер
+  "RUF001",  # кириллица в строках это норма, весь проект на русском
+  "RUF002",
+  "RUF003",
+  "RUF005",  # конкатенация списков читается лучше распаковки
+  "RUF007",  # zip(x, x[1:]) нагляднее, чем itertools.pairwise
+  "SIM108",  # тернарник не всегда читаемее if/else
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E402"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

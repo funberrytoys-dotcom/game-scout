@@ -1,0 +1,518 @@
+# ЗАКРЫТЫЙ СПРАВОЧНИК. Единственный источник правды для таблицы `taxonomy`.
+#
+# Правила:
+#   1. Классификатор выбирает ТОЛЬКО из этих slug'ов. Придумывать новые нельзя.
+#   2. Если модель не находит подходящего slug — она возвращает `unclassified`,
+#      а запись попадает в отчёт «кандидаты в таксономию» для ручного ревью.
+#   3. Новые записи добавляются вручную сюда, затем `make sync-taxonomy`.
+#   4. Slug НИКОГДА не переименовывается — вся история завязана на него.
+#
+# build_prior — априорная сложность прототипа для паттерна, 1..10,
+# где 10 = прототип за 1–2 дня. Clone Hunter стартует от неё и корректирует.
+# Нужна как якорь: без неё LLM всему ставит «2–4 дня».
+
+version: 1
+
+mechanics:
+  # --- инкрементальное / айдл ---
+  - slug: idle-incremental
+    label: Idle / Incremental
+    aliases: [idle game, incremental game, idle clicker, afk game]
+    build_prior: 9
+  - slug: clicker
+    label: Clicker
+    aliases: [tap game, cookie clicker like]
+    build_prior: 10
+  - slug: prestige-reset
+    label: Prestige / Reset loop
+    aliases: [prestige, ascension, rebirth loop]
+    build_prior: 9
+  - slug: automation-unlock
+    label: Automation unlock
+    aliases: [automate, auto-collect, unlock automation]
+    build_prior: 8
+
+  # --- слияние / расстановка ---
+  - slug: merge
+    label: Merge
+    aliases: [merge game, merge 2, combine items, suika like, drop and merge]
+    build_prior: 9
+  - slug: match3
+    label: Match-3
+    aliases: [match three, tile matcher]
+    build_prior: 8
+  - slug: tile-placement
+    label: Tile placement
+    aliases: [tile laying, grid placement, city tiles]
+    build_prior: 8
+  - slug: sorting-organizing
+    label: Sorting / Organizing
+    aliases: [sort game, color sort, organizing game, tidy up]
+    build_prior: 9
+  - slug: inventory-tetris
+    label: Inventory management
+    aliases: [inventory tetris, backpack game, bag sorting, resident evil inventory]
+    build_prior: 8
+
+  # --- раннеры и роглайты ---
+  - slug: bullet-heaven
+    label: Bullet heaven / Survivor-like
+    aliases: [survivors like, vampire survivors like, horde survival, auto shooter]
+    build_prior: 8
+  - slug: roguelite-run
+    label: Roguelite run-based
+    aliases: [roguelite, run based, meta progression roguelike]
+    build_prior: 6
+  - slug: roguelike-turn
+    label: Turn-based roguelike
+    aliases: [traditional roguelike, turn based dungeon crawl]
+    build_prior: 6
+  - slug: endless-runner
+    label: Endless runner
+    aliases: [runner, infinite runner]
+    build_prior: 9
+  - slug: tower-defense
+    label: Tower defense
+    aliases: [td game, lane defense]
+    build_prior: 7
+
+  # --- карты и авто-бои ---
+  - slug: deckbuilding
+    label: Deckbuilding
+    aliases: [deck builder, slay the spire like, card drafting]
+    build_prior: 6
+  - slug: auto-battler
+    label: Auto battler
+    aliases: [autochess, auto chess, autobattler]
+    build_prior: 7
+  - slug: card-battler
+    label: Card battler
+    aliases: [ccg, tcg, card game]
+    build_prior: 5
+
+  # --- физика ---
+  - slug: physics-sandbox
+    label: Physics sandbox
+    aliases: [physics game, sandbox physics, soft body]
+    build_prior: 7
+  - slug: ragdoll
+    label: Ragdoll
+    aliases: [ragdoll game, wobbly physics, floppy controls]
+    build_prior: 8
+  - slug: destruction
+    label: Destruction
+    aliases: [destruction game, demolition, breaking stuff]
+    build_prior: 7
+  - slug: stacking-balance
+    label: Stacking / Balance
+    aliases: [stacking game, tower stacking, balance physics]
+    build_prior: 9
+
+  # --- строительство и менеджмент ---
+  - slug: base-building
+    label: Base building
+    aliases: [base builder, settlement building]
+    build_prior: 5
+  - slug: factory-automation
+    label: Factory / Conveyor automation
+    aliases: [factorio like, conveyor belts, production chains]
+    build_prior: 4
+  - slug: colony-sim
+    label: Colony sim
+    aliases: [colony simulator, rimworld like, survivors management]
+    build_prior: 4
+  - slug: tycoon-management
+    label: Tycoon / Management
+    aliases: [tycoon game, business sim, management lite]
+    build_prior: 7
+  - slug: shop-simulator
+    label: Shop simulator
+    aliases: [shop sim, store simulator, supermarket simulator, selling game]
+    build_prior: 7
+  - slug: decorating
+    label: Decorating / Room design
+    aliases: [room decorating, interior design game, house decoration]
+    build_prior: 8
+  - slug: habitat-building
+    label: Habitat building
+    aliases: [terrarium, vivarium, enclosure building, zoo habitat]
+    build_prior: 8
+
+  # --- добыча и ремесло ---
+  - slug: farming
+    label: Farming
+    aliases: [farm sim, farming game, crop growing]
+    build_prior: 6
+  - slug: fishing
+    label: Fishing
+    aliases: [fishing game, catch fish]
+    build_prior: 8
+  - slug: mining-digging
+    label: Mining / Digging
+    aliases: [digging game, mining game, excavation]
+    build_prior: 8
+  - slug: crafting
+    label: Crafting
+    aliases: [crafting system, recipe crafting]
+    build_prior: 7
+  - slug: cooking
+    label: Cooking
+    aliases: [cooking game, restaurant cooking, food prep]
+    build_prior: 7
+  - slug: cleaning-restoration
+    label: Cleaning / Restoration
+    aliases: [power wash, cleaning game, restoration game, repair game]
+    build_prior: 7
+  - slug: unpacking-arranging
+    label: Unpacking / Arranging
+    aliases: [unpacking game, arranging objects]
+    build_prior: 9
+
+  # --- коллекционирование и существа ---
+  - slug: creature-collecting
+    label: Creature collecting
+    aliases: [monster collecting, creature collector, bug collecting, insect collection, catch them all]
+    build_prior: 7
+  - slug: creature-breeding
+    label: Creature breeding
+    aliases: [breeding game, genetics breeding, hybrid breeding]
+    build_prior: 7
+  - slug: monster-taming-battler
+    label: Monster taming battler
+    aliases: [monster tamer, pokemon like, palworld like]
+    build_prior: 4
+  - slug: pet-care
+    label: Pet care / Virtual pet
+    aliases: [tamagotchi, virtual pet, pet simulator]
+    build_prior: 8
+  - slug: gacha-collection
+    label: Gacha / Collection meta
+    aliases: [gacha, loot collection, set completion]
+    build_prior: 7
+
+  # --- головоломки ---
+  - slug: grid-puzzle
+    label: Grid puzzle
+    aliases: [nonogram, sudoku like, grid logic]
+    build_prior: 9
+  - slug: logic-puzzle
+    label: Logic / Deduction puzzle
+    aliases: [deduction game, logic game, reasoning puzzle]
+    build_prior: 8
+  - slug: word-puzzle
+    label: Word puzzle
+    aliases: [word game, wordle like, anagram]
+    build_prior: 9
+  - slug: hidden-object
+    label: Hidden object
+    aliases: [find the object, seek and find, spot the difference]
+    build_prior: 8
+  - slug: escape-room
+    label: Escape room
+    aliases: [escape game, room escape, point and click puzzle]
+    build_prior: 7
+  - slug: programming-puzzle
+    label: Programming / Logic-gate puzzle
+    aliases: [zachtronics like, coding puzzle, automation puzzle]
+    build_prior: 6
+
+  # --- действие ---
+  - slug: platformer
+    label: Platformer
+    aliases: [2d platformer, jump and run]
+    build_prior: 7
+  - slug: precision-platformer
+    label: Precision platformer
+    aliases: [hard platformer, rage platformer]
+    build_prior: 7
+  - slug: metroidvania
+    label: Metroidvania
+    aliases: [metroidvania, exploration platformer]
+    build_prior: 4
+  - slug: twin-stick-shooter
+    label: Twin-stick shooter
+    aliases: [twin stick, top down shooter]
+    build_prior: 8
+  - slug: arena-shooter
+    label: Arena / FPS shooter
+    aliases: [fps, arena shooter, boomer shooter]
+    build_prior: 5
+  - slug: extraction-shooter
+    label: Extraction shooter
+    aliases: [extraction game, tarkov like]
+    build_prior: 3
+  - slug: driving-arcade
+    label: Arcade driving / Racing
+    aliases: [arcade racer, kart racer, racing game, toy car racing]
+    build_prior: 6
+  - slug: flight-arcade
+    label: Arcade flight
+    aliases: [flight game, plane game, dogfight]
+    build_prior: 6
+  - slug: rhythm
+    label: Rhythm
+    aliases: [rhythm game, music game, beat game]
+    build_prior: 7
+  - slug: typing
+    label: Typing
+    aliases: [typing game, keyboard game]
+    build_prior: 9
+
+  # --- тактика и стратегия ---
+  - slug: tactics-turn-based
+    label: Turn-based tactics
+    aliases: [tactics game, xcom like, srpg]
+    build_prior: 5
+  - slug: rts-lite
+    label: RTS-lite
+    aliases: [real time strategy, rts, unit control]
+    build_prior: 4
+  - slug: 4x-grand-strategy
+    label: 4X / Grand strategy
+    aliases: [4x, grand strategy, civ like]
+    build_prior: 2
+
+  # --- нарратив и социальное ---
+  - slug: narrative-choice
+    label: Narrative choice
+    aliases: [choice driven, branching narrative, interactive fiction]
+    build_prior: 7
+  - slug: visual-novel
+    label: Visual novel
+    aliases: [vn, visual novel, dating sim]
+    build_prior: 7
+  - slug: walking-sim
+    label: Walking sim / Exploration
+    aliases: [walking simulator, exploration game, atmospheric exploration]
+    build_prior: 6
+  - slug: social-deduction
+    label: Social deduction
+    aliases: [among us like, impostor, hidden role]
+    build_prior: 4
+  - slug: party-minigames
+    label: Party minigames
+    aliases: [party game, minigame collection]
+    build_prior: 6
+  - slug: asymmetric-multiplayer
+    label: Asymmetric multiplayer
+    aliases: [asymmetric coop, hunter vs survivors, 1v4]
+    build_prior: 3
+  - slug: co-op-chaos
+    label: Co-op chaos
+    aliases: [overcooked like, chaotic coop, physics coop]
+    build_prior: 4
+
+  # --- ужасы и выживание ---
+  - slug: horror-survival
+    label: Horror survival
+    aliases: [horror game, survival horror, scary game]
+    build_prior: 6
+  - slug: analog-horror
+    label: Analog / Found-footage horror
+    aliases: [analog horror, found footage, vhs horror, mandela catalogue]
+    build_prior: 8
+  - slug: shift-job-horror
+    label: Shift / Job horror
+    aliases: [night shift horror, job simulator horror, fnaf like, anomaly hunting]
+    build_prior: 8
+  - slug: survival-crafting
+    label: Survival crafting
+    aliases: [survival game, open world survival, hunger thirst]
+    build_prior: 4
+
+  # --- прочее ---
+  - slug: sandbox-creative
+    label: Creative sandbox
+    aliases: [sandbox, creative mode, building sandbox]
+    build_prior: 6
+  - slug: photography
+    label: Photography
+    aliases: [photo game, camera game, picture taking]
+    build_prior: 8
+  - slug: drawing-painting
+    label: Drawing / Painting
+    aliases: [drawing game, paint game, coloring]
+    build_prior: 8
+  - slug: trading-economy
+    label: Trading / Economy
+    aliases: [trading game, market sim, buy low sell high]
+    build_prior: 8
+  - slug: gambling-loop
+    label: Gambling loop
+    aliases: [slot machine, luck based, roll the dice, balatro like]
+    build_prior: 8
+  - slug: unclassified
+    label: Unclassified
+    aliases: []
+    build_prior: 5
+
+themes:
+  - slug: cozy
+    label: Cozy
+    aliases: [cozy game, wholesome, relaxing, chill game]
+  - slug: cute-animals
+    label: Cute animals
+    aliases: [animal game, cute critters]
+  - slug: bugs-insects
+    label: Bugs / Insects
+    aliases: [bug game, insect game, beetle, ant, butterfly]
+  - slug: aquatic-fish
+    label: Aquatic / Fish
+    aliases: [aquarium game, fish game, ocean, deep sea]
+  - slug: cats
+    label: Cats
+    aliases: [cat game, kitten]
+  - slug: dogs
+    label: Dogs
+    aliases: [dog game, puppy]
+  - slug: birds
+    label: Birds
+    aliases: [bird game, pigeon, parrot]
+  - slug: dinosaurs
+    label: Dinosaurs
+    aliases: [dinosaur game, jurassic]
+  - slug: dragons-fantasy
+    label: Dragons / High fantasy
+    aliases: [dragon game, fantasy, elves, wizards]
+  - slug: slimes-blobs
+    label: Slimes / Blobs
+    aliases: [slime game, blob, goo]
+  - slug: mushrooms-fungi
+    label: Mushrooms / Fungi
+    aliases: [mushroom game, fungi, spores]
+  - slug: plants-garden
+    label: Plants / Garden
+    aliases: [garden game, plant game, greenhouse]
+  - slug: forest-nature
+    label: Forest / Nature
+    aliases: [forest game, wilderness, camping]
+  - slug: space-scifi
+    label: Space / Sci-fi
+    aliases: [space game, sci fi, planets, alien]
+  - slug: robots-mechs
+    label: Robots / Mechs
+    aliases: [robot game, mech, android]
+  - slug: cyberpunk
+    label: Cyberpunk
+    aliases: [cyberpunk, neon dystopia]
+  - slug: steampunk
+    label: Steampunk
+    aliases: [steampunk, clockwork]
+  - slug: medieval
+    label: Medieval
+    aliases: [medieval game, knights, castle]
+  - slug: vikings-norse
+    label: Vikings / Norse
+    aliases: [viking game, norse mythology]
+  - slug: pirates
+    label: Pirates
+    aliases: [pirate game, ship sailing]
+  - slug: western
+    label: Western
+    aliases: [wild west, cowboy game]
+  - slug: post-apocalyptic
+    label: Post-apocalyptic
+    aliases: [post apocalypse, wasteland]
+  - slug: zombies
+    label: Zombies
+    aliases: [zombie game, undead]
+  - slug: vampires-gothic
+    label: Vampires / Gothic
+    aliases: [vampire game, gothic horror]
+  - slug: ghosts-spooky-cute
+    label: Ghosts / Spooky-cute
+    aliases: [ghost game, spooky cute, halloween]
+  - slug: witches-magic
+    label: Witches / Magic
+    aliases: [witch game, potion brewing, spellcasting]
+  - slug: lovecraftian
+    label: Lovecraftian
+    aliases: [eldritch, cosmic horror, cthulhu]
+  - slug: japanese-folklore
+    label: Japanese / Folklore
+    aliases: [japan game, yokai, onsen, shrine]
+  - slug: food-culinary
+    label: Food / Culinary
+    aliases: [food game, restaurant, cafe, bakery]
+  - slug: cars-vehicles
+    label: Cars / Vehicles
+    aliases: [car game, truck, vehicle]
+  - slug: toys-miniatures
+    label: Toys / Miniatures
+    aliases: [toy game, miniature, tiny scale, diorama]
+  - slug: trains-railway
+    label: Trains / Railway
+    aliases: [train game, railway, metro]
+  - slug: aviation
+    label: Aviation
+    aliases: [plane game, airport, flight]
+  - slug: office-work
+    label: Office / Mundane work
+    aliases: [office game, paperwork, bureaucracy, job sim]
+  - slug: school-campus
+    label: School / Campus
+    aliases: [school game, classroom, academy]
+  - slug: hospital-medical
+    label: Hospital / Medical
+    aliases: [hospital game, surgery, clinic]
+  - slug: museum-collection
+    label: Museum / Curation
+    aliases: [museum game, exhibit, curator]
+  - slug: hotel-service
+    label: Hotel / Service
+    aliases: [hotel game, motel, guests]
+  - slug: urban-city
+    label: Urban / City
+    aliases: [city game, metropolis, street]
+  - slug: liminal-backrooms
+    label: Liminal / Backrooms
+    aliases: [backrooms, liminal space, poolrooms]
+
+visual_styles:
+  - slug: pixel-art
+    label: Pixel art
+    aliases: [pixel, 8 bit, 16 bit, retro pixel]
+  - slug: low-poly
+    label: Low poly 3D
+    aliases: [low poly, ps1 style, flat shaded]
+  - slug: voxel
+    label: Voxel
+    aliases: [voxel, blocky, minecraft style]
+  - slug: hand-drawn-2d
+    label: Hand-drawn 2D
+    aliases: [hand drawn, illustrated, cartoon 2d]
+  - slug: minimalist-vector
+    label: Minimalist / Vector
+    aliases: [minimalist, flat design, geometric]
+  - slug: stylized-3d
+    label: Stylized 3D
+    aliases: [stylized, toon shaded, cel shaded]
+  - slug: realistic-3d
+    label: Realistic 3D
+    aliases: [realistic, photorealistic, aaa graphics]
+  - slug: hd-2d
+    label: HD-2D
+    aliases: [hd2d, 2d sprites 3d world]
+  - slug: text-ascii
+    label: Text / ASCII
+    aliases: [ascii, text based, terminal]
+
+session_shapes:
+  - slug: micro-session
+    label: Micro-session (< 3 мин)
+    aliases: [short sessions, one minute, bite sized]
+  - slug: short-run
+    label: Short run (5–30 мин)
+    aliases: [short run, quick run, coffee break]
+  - slug: long-session
+    label: Long session (1 ч+)
+    aliases: [long session, deep session]
+  - slug: endless
+    label: Endless
+    aliases: [endless mode, no ending, infinite]
+  - slug: campaign
+    label: Campaign
+    aliases: [story campaign, levels campaign]
+  - slug: daily-loop
+    label: Daily loop
+    aliases: [daily quest, log in daily, daily puzzle]
