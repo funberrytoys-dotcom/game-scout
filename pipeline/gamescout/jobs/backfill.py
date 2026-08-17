@@ -42,6 +42,14 @@ ENOUGH_HISTORY_DAYS = 30
 
 
 def _game_row(game: SteamGame) -> dict[str, Any]:
+    """Строка games без steam_tags — и это осознанно.
+
+    app_details отдаёт только жанры («Indie», «Casual»), а страница с
+    пользовательскими тегами — это ещё один запрос на каждую игру. Пустое
+    поле тегов служит ежедневной стадии сигналом «детали не собраны»,
+    и она доберёт настоящие теги сама. Записать сюда жанры значило бы
+    выключить этот механизм и оставить классификатор без данных.
+    """
     return {
         "steam_appid": game.appid,
         "name": game.name,
@@ -51,7 +59,6 @@ def _game_row(game: SteamGame) -> dict[str, Any]:
         "price_cents": game.price_cents,
         "developer": game.developer,
         "publisher": game.publisher,
-        "steam_tags": game.tags,
         "short_desc": game.short_desc,
         "header_image": game.header_image,
     }
@@ -90,15 +97,26 @@ def run(
     days = days or int(bf.get("days", 120))
     max_reviews = int(bf.get("max_reviews_per_game", 20000))
     max_games = limit or int(bf.get("max_games_per_run", 250))
+    min_reviews = int(cfg.get("discovery", {}).get("min_reviews_to_track", 10))
 
     steam = SteamClient()
 
     if appids:
         candidates = list(appids)
     else:
-        # Берём с запасом: часть кандидатов отсеется по дате релиза, типу
-        # приложения и объёму отзывов.
-        candidates = steam.discover(unreleased=False, max_games=max_games * 3)
+        # Поиск отдаёт релизы по убыванию даты, примерно 80 игр в день.
+        # Если просто взять первые 250, восстановится история за три
+        # последних дня — то есть ровно то, чего у системы и так навалом.
+        # Поэтому берём глубокий пул и идём по нему с шагом: покрытие
+        # получается равномерным по всему окну.
+        pool = steam.discover(
+            unreleased=False, max_games=int(bf.get("discovery_pool", 10000))
+        )
+        step = max(1, len(pool) // max(max_games * 2, 1))
+        candidates = pool[::step]
+        log.info(
+            "пул %s релизов, шаг %s, к проверке %s игр", len(pool), step, len(candidates)
+        )
 
     known_ids: dict[int, int] = {}
     history_days: dict[int, int] = {}
@@ -116,7 +134,7 @@ def run(
         "snapshots": 0,
         "skipped_old": 0,
         "skipped_unreleased": 0,
-        "skipped_too_big": 0,
+        "skipped_review_count": 0,
         "skipped_done": 0,
         "skipped_not_a_game": 0,
         "errors": 0,
@@ -150,8 +168,11 @@ def run(
 
             summary = steam.review_summary(appid)
             total = summary.total if summary else None
-            if not is_backfillable(total, max_reviews):
-                stats["skipped_too_big"] += 1
+            # Ни игры без отзывов, ни гиганты на сотни тысяч: у первых нечего
+            # восстанавливать, вторые упрутся в лимиты на часы и системе всё
+            # равно неинтересны — цель в маленьких быстрорастущих.
+            if not is_backfillable(total, max_reviews) or (total or 0) < min_reviews:
+                stats["skipped_review_count"] += 1
                 continue
 
             game_started = time.monotonic()
@@ -165,6 +186,17 @@ def run(
 
         if not rows:
             continue
+
+        # Восстановление идёт назад от сегодняшнего итога и доходит до края
+        # окна независимо от даты релиза: у игры, вышедшей вчера, получается
+        # 120 дней «истории» с постоянным остатком непросмотренных отзывов.
+        # Дельты там нулевые, то есть скорость это не искажает, но снимок
+        # игры за дату до её выхода — выдуманные данные, и в базе им не место.
+        if game.release_date is not None:
+            released = game.release_date.isoformat()
+            rows = [r for r in rows if r["date"] >= released]
+            if not rows:
+                continue
 
         log.info(
             "[%s/%s] appid=%s «%s»: отзывов %s, восстановлено дней %s, %.0f c",

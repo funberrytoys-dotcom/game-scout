@@ -18,6 +18,7 @@ import argparse
 import logging
 import sys
 from collections import defaultdict
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -34,6 +35,7 @@ from ..collectors.reddit import RedditClient
 from ..collectors.steam import SteamClient
 from ..config import load_config
 from ..db import (
+    chunked,
     client,
     delete_ids,
     finish_run,
@@ -99,6 +101,7 @@ def stage_steam(today: date) -> dict[str, Any]:
     max_per_run = int(disc.get("max_games_per_run", 600))
     exclude = {t.lower() for t in disc.get("exclude_tags", [])}
     min_reviews = int(disc.get("min_reviews_to_track", 10))
+    new_releases_days = int(disc.get("new_releases_days", 60))
 
     discovered = steam.discover(
         unreleased=False, max_games=int(disc.get("max_new_games_per_run", 400))
@@ -107,22 +110,51 @@ def stage_steam(today: date) -> dict[str, Any]:
         unreleased=True, max_games=int(disc.get("max_upcoming_per_run", 120))
     )
 
-    # Порядок важен: если упрёмся в потолок запросов, отвалятся самые старые
-    # игры, а не свежие релизы, ради которых всё и затевалось.
-    tracked = [
-        int(row["steam_appid"])
-        for row in sorted(
-            existing,
-            key=lambda r: (agg.as_date(r.get("release_date")) or date.min),
-            reverse=True,
+    # Число отслеживаемых игр растёт линейно — за полгода это тысячи, а
+    # тридцать запросов в минуту это жёсткий потолок. Поэтому опрос разведён
+    # по приоритетам: свежие игры (внутри окна аномалий) — каждый день,
+    # остальные — не реже раза в неделю. Если потолок всё-таки упрётся,
+    # подождут именно старые, а не те, ради которых всё затевалось.
+    hot_days = int(load_config().steam.get("anomaly", {}).get("max_days_since_release", 45))
+    hot_days += int(disc.get("hot_window_margin_days", 15))
+    cold_refresh = int(disc.get("cold_refresh_days", 7))
+    seen_recently = {
+        int(r["game_id"])
+        for r in select_all(
+            "game_snapshots",
+            "game_id,date",
+            gte={"date": _iso(today - timedelta(days=cold_refresh - 1))},
         )
-        if _still_tracked(row, today, track_days)
-    ]
-    work = list(dict.fromkeys([*discovered, *upcoming, *tracked]))[:max_per_run]
+    }
+
+    hot: list[int] = []
+    cold: list[int] = []
+    for row in sorted(
+        existing,
+        key=lambda r: (agg.as_date(r.get("release_date")) or date.min),
+        reverse=True,
+    ):
+        if not _still_tracked(row, today, track_days):
+            continue
+        appid = int(row["steam_appid"])
+        released = agg.as_date(row.get("release_date"))
+        is_hot = released is None or (today - released).days <= hot_days
+        if is_hot:
+            hot.append(appid)
+        elif int(row["id"]) not in seen_recently:
+            cold.append(appid)
+
+    work = list(dict.fromkeys([*discovered, *upcoming, *hot, *cold]))[:max_per_run]
 
     details: dict[int, dict[str, Any]] = {}
     measures: dict[int, dict[str, Any]] = {}
-    skipped = {"not_a_game": 0, "excluded_tag": 0, "too_small": 0, "errors": 0}
+    skipped = {
+        "not_a_game": 0,
+        "excluded_tag": 0,
+        "too_small": 0,
+        "too_old": 0,
+        "errors": 0,
+    }
 
     for i, appid in enumerate(work, 1):
         known = by_appid.get(appid)
@@ -139,6 +171,17 @@ def stage_steam(today: date) -> dict[str, Any]:
                     game.tags = tags
                 if exclude & {t.lower() for t in game.tags}:
                     skipped["excluded_tag"] += 1
+                    continue
+                # Новую игру берём в отслеживание, только если релиз свежий.
+                # Старую игру, случайно попавшую в выдачу, отслеживать поздно:
+                # её кривая роста давно в прошлом.
+                if (
+                    known is None
+                    and game.is_released
+                    and game.release_date is not None
+                    and (today - game.release_date).days > new_releases_days
+                ):
+                    skipped["too_old"] += 1
                     continue
                 details[appid] = {
                     "steam_appid": appid,
@@ -344,6 +387,7 @@ def stage_reddit(today: date) -> dict[str, Any]:
             errors[sub] = str(exc)
 
     upsert("reddit_posts", rows, on_conflict="post_id")
+    matched = _match_new_posts([r["post_id"] for r in rows])
 
     week_ago = _iso(today - timedelta(days=7))
     recent = select_all(
@@ -354,10 +398,53 @@ def stage_reddit(today: date) -> dict[str, Any]:
         "seen": seen,
         "new": len(rows),
         "new_demand": sum(1 for r in rows if r["is_demand"]),
+        "matched_to_taxonomy": matched,
         "posts_7d": len(recent),
         "demand_7d": sum(1 for r in recent if r.get("is_demand")),
         "errors": errors,
     }
+
+
+def _match_new_posts(post_ids: list[str]) -> int:
+    """Разметить свежие посты сопоставлением по алиасам справочника.
+
+    Делается один раз на пост, при сборе. Классификатор потом уточнит те
+    посты, где сформулирован спрос, и перепишет связь на свою — она точнее.
+    """
+    if not post_ids:
+        return 0
+
+    taxonomy = [
+        r
+        for r in select_all("taxonomy", "id,slug,label,aliases,kind,active")
+        if r.get("active")
+    ]
+    matchers = matching.build_matchers(taxonomy)
+
+    stored: list[dict[str, Any]] = []
+    for batch in chunked(post_ids, 200):
+        stored.extend(
+            select_all(
+                "reddit_posts", "id,title,body", filters={"post_id": list(batch)}
+            )
+        )
+
+    links = [
+        {
+            "post_id": int(post["id"]),
+            "taxonomy_id": taxonomy_id,
+            # Совпадение по алиасу — это не «уверенность модели», а факт
+            # присутствия термина. 0.5 честнее любой красивой цифры.
+            "confidence": 0.5,
+            "source": "alias",
+        }
+        for post in stored
+        for taxonomy_id in matching.match_text(
+            f"{post.get('title') or ''}\n{post.get('body') or ''}", matchers
+        )
+    ]
+    upsert("reddit_post_taxonomy", links, on_conflict="post_id,taxonomy_id")
+    return len(links)
 
 
 def stage_classify(today: date) -> dict[str, Any]:
@@ -624,19 +711,15 @@ def stage_mechanic_scores(today: date) -> dict[str, Any]:
         if taxonomy_id in mech_ids and value is not None:
             games_by_mechanic[taxonomy_id].append(value)
 
+    # Тексты постов здесь не нужны: разметка уже сохранена при сборе.
     posts = select_all(
         "reddit_posts",
-        "id,title,body,created_at_utc,is_demand",
+        "id,created_at_utc,is_demand",
         gte={"created_at_utc": _iso(today - timedelta(days=31))},
     )
-    tags: dict[Any, set[int]] = matching.match_posts(
-        posts, matching.build_matchers(mechanics)
+    windows = agg.mention_windows(
+        today=today, posts=posts, tags=_taxonomy_tags(posts, mech_ids)
     )
-    # Разметка моделью точнее алиасов — объединяем, а не заменяем.
-    for link in select_all("reddit_post_taxonomy", "post_id,taxonomy_id"):
-        if int(link["taxonomy_id"]) in mech_ids:
-            tags.setdefault(int(link["post_id"]), set()).add(int(link["taxonomy_id"]))
-    windows = agg.mention_windows(today=today, posts=posts, tags=tags)
 
     saturation = {
         int(r["taxonomy_id"]): agg.as_float(r.get("saturation"))
@@ -697,6 +780,28 @@ def stage_mechanic_scores(today: date) -> dict[str, Any]:
             for r in top
         ],
     }
+
+
+def _taxonomy_tags(
+    posts: Sequence[dict[str, Any]], keep: set[int] | None = None
+) -> dict[Any, set[int]]:
+    """post.id -> механики поста, по сохранённой разметке.
+
+    Внутренние id растут монотонно, поэтому минимальный id окна работает как
+    дешёвая граница выборки: без неё пришлось бы каждый день читать всю
+    таблицу связей, а она растёт бесконечно.
+    """
+    if not posts:
+        return {}
+    min_id = min(int(p["id"]) for p in posts)
+    tags: dict[Any, set[int]] = defaultdict(set)
+    for link in select_all(
+        "reddit_post_taxonomy", "post_id,taxonomy_id", gte={"post_id": min_id}
+    ):
+        taxonomy_id = int(link["taxonomy_id"])
+        if keep is None or taxonomy_id in keep:
+            tags[int(link["post_id"])].add(taxonomy_id)
+    return tags
 
 
 def stage_review_mining(today: date) -> dict[str, Any]:
@@ -1342,17 +1447,13 @@ def _resolve_predictions(today: date) -> dict[str, Any]:
     }
     reviews = _latest_reviews(today)
 
-    taxonomy = select_all("taxonomy", "id,slug,label,aliases,kind,active")
-    matchers = matching.build_matchers(taxonomy)
     posts = select_all(
         "reddit_posts",
-        "id,title,body,created_at_utc,is_demand",
+        "id,created_at_utc,is_demand",
         filters={"is_demand": True},
         gte={"created_at_utc": _iso(today - timedelta(days=45))},
     )
-    post_tags = matching.match_posts(posts, matchers)
-    for link in select_all("reddit_post_taxonomy", "post_id,taxonomy_id"):
-        post_tags.setdefault(int(link["post_id"]), set()).add(int(link["taxonomy_id"]))
+    post_tags = _taxonomy_tags(posts)
 
     outcomes = {"correct": 0, "wrong": 0, "unresolvable": 0}
     for prediction in due:

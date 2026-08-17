@@ -9,8 +9,18 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from dotenv import load_dotenv
 
 CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
+
+# .env лежит в корне репозитория, а пайплайн запускается из pipeline/.
+# Без этой загрузки заполненный .env не читает никто, и первый же запуск
+# падает на «не задана переменная окружения SUPABASE_URL».
+# override=False принципиально: в GitHub Actions файла нет вовсе, там всё
+# приходит из секретов, и перебивать их файлом нельзя.
+_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+if _ENV_FILE.exists():
+    load_dotenv(_ENV_FILE, override=False)
 
 
 def _load(name: str) -> dict[str, Any]:

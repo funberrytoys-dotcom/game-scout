@@ -32,3 +32,14 @@ alter table clone_reports
 -- как история решений системы.
 create index if not exists clone_reports_active_idx
   on clone_reports(date desc) where not disqualified;
+
+-- 4. reddit_post_taxonomy.source.
+--    Упоминания размечаются двумя способами: сопоставлением по алиасам
+--    справочника (все посты, дёшево) и моделью (только посты со спросом,
+--    точно). Разметка сохраняется один раз при сборе поста, а не считается
+--    заново каждый день: посты не меняются, а перечитывать месяц текстов
+--    ежедневно — это десятки мегабайт ради того же результата.
+--    Колонка нужна, чтобы было видно, откуда взялась связь, и чтобы при
+--    правке алиасов можно было пересчитать только 'alias'-строки.
+alter table reddit_post_taxonomy
+  add column if not exists source text not null default 'llm';

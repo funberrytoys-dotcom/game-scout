@@ -181,11 +181,47 @@ def test_stage_competition_marks_crowded_niche(db):
 def _post(post_id, days_ago, title, demand=False):
     return {
         "id": post_id,
+        "post_id": f"t3_{post_id}",
         "title": title,
         "body": "",
         "created_at_utc": (D - timedelta(days=days_ago)).isoformat() + "T10:00:00+00:00",
         "is_demand": demand,
     }
+
+
+def _links(posts, taxonomy_id):
+    return [
+        {"post_id": p["id"], "taxonomy_id": taxonomy_id, "confidence": 0.5,
+         "source": "alias"}
+        for p in posts
+    ]
+
+
+def test_match_new_posts_stores_links_once(db):
+    """Разметка по алиасам сохраняется при сборе, а не считается каждый день."""
+    db.tables["taxonomy"] = [
+        {"id": 10, "slug": "bullet-heaven", "kind": "mechanic", "active": True,
+         "label": "Bullet heaven / Survivor-like", "aliases": ["auto shooter"]},
+        {"id": 11, "slug": "fishing", "kind": "mechanic", "active": True,
+         "label": "Fishing", "aliases": ["fishing game"]},
+        {"id": 12, "slug": "merge", "kind": "mechanic", "active": False,
+         "label": "Merge", "aliases": ["merge game"]},
+    ]
+    db.tables["reddit_posts"] = [
+        _post(1, 0, "found a great auto shooter"),
+        _post(2, 0, "just a screenshot"),
+        _post(3, 0, "my merge game devlog"),
+    ]
+
+    written = daily._match_new_posts(["t3_1", "t3_2", "t3_3"])
+
+    links = db.written["reddit_post_taxonomy"]
+    assert written == 1
+    assert links == [
+        {"post_id": 1, "taxonomy_id": 10, "confidence": 0.5, "source": "alias"}
+    ]
+    # Выключенная запись справочника в разметку не идёт.
+    assert all(link["taxonomy_id"] != 12 for link in links)
 
 
 def test_stage_mechanic_scores_combines_steam_and_reddit(db):
@@ -220,12 +256,13 @@ def test_stage_mechanic_scores_combines_steam_and_reddit(db):
         {"taxonomy_id": 10, "date": D.isoformat(), "saturation": 0.2},
         {"taxonomy_id": 11, "date": D.isoformat(), "saturation": 0.9},
     ]
-    db.tables["reddit_posts"] = (
-        [_post(i, 1, "great auto shooter run today") for i in range(1, 25)]
-        + [_post(100 + i, 9, "auto shooter thoughts") for i in range(6)]
-        + [_post(200 + i, 2, "my fishing game is stuck") for i in range(3)]
+    fresh = [_post(i, 1, "great auto shooter run today") for i in range(1, 25)]
+    older = [_post(100 + i, 9, "auto shooter thoughts") for i in range(6)]
+    fishing = [_post(200 + i, 2, "my fishing game is stuck") for i in range(3)]
+    db.tables["reddit_posts"] = fresh + older + fishing
+    db.tables["reddit_post_taxonomy"] = (
+        _links(fresh, 10) + _links(older, 10) + _links(fishing, 11)
     )
-    db.tables["reddit_post_taxonomy"] = []
     db.tables["mechanic_snapshots"] = []
 
     stats = daily.stage_mechanic_scores(D)
@@ -253,10 +290,9 @@ def test_stage_mechanic_scores_uses_history_for_status(db):
     db.tables["game_signals"] = [
         {"game_id": 1, "date": D.isoformat(), "velocity_7d": 50}
     ]
-    db.tables["reddit_posts"] = [
-        _post(i, 1, "looking for a merge game") for i in range(1, 30)
-    ]
-    db.tables["reddit_post_taxonomy"] = []
+    posts = [_post(i, 1, "looking for a merge game") for i in range(1, 30)]
+    db.tables["reddit_posts"] = posts
+    db.tables["reddit_post_taxonomy"] = _links(posts, 10)
     db.tables["competition_snapshots"] = []
     db.tables["mechanic_snapshots"] = [
         {
