@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Sequence
+from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Any
 
@@ -50,28 +51,88 @@ def select_all(
     columns: str = "*",
     *,
     filters: dict[str, Any] | None = None,
+    gte: dict[str, Any] | None = None,
+    lte: dict[str, Any] | None = None,
+    is_: dict[str, Any] | None = None,
     order: str | None = None,
     desc: bool = False,
+    limit: int | None = None,
 ) -> list[dict[str, Any]]:
-    """SELECT с автоматической пагинацией через 1000-строчный лимит."""
+    """SELECT с автоматической пагинацией через 1000-строчный лимит.
+
+    `filters` — равенство (или IN для списка), `gte`/`lte` — диапазоны
+    (нужны почти всем стадиям: «снимки за последние 60 дней»), `is_` — для
+    сравнения с null. Пагинация обязательна: без неё Supabase молча
+    возвращает первую тысячу строк, и пайплайн считает по огрызку данных.
+    """
     db = client()
     out: list[dict[str, Any]] = []
     offset = 0
     while True:
         q = db.table(table).select(columns)
         for key, value in (filters or {}).items():
-            if isinstance(value, (list, tuple)):
+            if isinstance(value, (list, tuple, set)):
                 q = q.in_(key, list(value))
             else:
                 q = q.eq(key, value)
+        for key, value in (gte or {}).items():
+            q = q.gte(key, value)
+        for key, value in (lte or {}).items():
+            q = q.lte(key, value)
+        for key, value in (is_ or {}).items():
+            q = q.is_(key, value)
         if order:
             q = q.order(order, desc=desc)
-        res = q.range(offset, offset + PAGE_SIZE - 1).execute()
+
+        page = PAGE_SIZE if limit is None else min(PAGE_SIZE, limit - len(out))
+        if page <= 0:
+            return out
+        res = q.range(offset, offset + page - 1).execute()
         batch = res.data or []
         out.extend(batch)
-        if len(batch) < PAGE_SIZE:
+        if len(batch) < page:
             return out
-        offset += PAGE_SIZE
+        if limit is not None and len(out) >= limit:
+            return out
+        offset += page
+
+
+def upsert_returning(
+    table: str, rows: Sequence[dict[str, Any]], on_conflict: str
+) -> list[dict[str, Any]]:
+    """Upsert, который отдаёт записанные строки — нужен там, где дальше
+    требуется id (opportunities, clone_reports, review_insights)."""
+    if not rows:
+        return []
+    out: list[dict[str, Any]] = []
+    db = client()
+    for start in range(0, len(rows), UPSERT_BATCH):
+        chunk = list(rows[start : start + UPSERT_BATCH])
+        res = db.table(table).upsert(chunk, on_conflict=on_conflict).execute()
+        out.extend(res.data or [])
+    log.info("upsert %s: %s строк", table, len(out))
+    return out
+
+
+def insert_rows(table: str, rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not rows:
+        return []
+    out: list[dict[str, Any]] = []
+    db = client()
+    for start in range(0, len(rows), UPSERT_BATCH):
+        chunk = list(rows[start : start + UPSERT_BATCH])
+        res = db.table(table).insert(chunk).execute()
+        out.extend(res.data or [])
+    log.info("insert %s: %s строк", table, len(out))
+    return out
+
+
+def delete_ids(table: str, column: str, ids: Sequence[Any]) -> int:
+    if not ids:
+        return 0
+    client().table(table).delete().in_(column, list(ids)).execute()
+    log.info("delete %s: %s строк", table, len(ids))
+    return len(ids)
 
 
 def insert_run() -> int:
@@ -91,7 +152,10 @@ def finish_run(
     client().table("pipeline_runs").update(
         {
             "status": status,
-            "finished_at": "now()",
+            # Не 'now()': PostgREST передаёт значение строкой, а Postgres
+            # такой литерал не принимает (специальное значение — 'now',
+            # без скобок). Отправляем настоящий timestamp.
+            "finished_at": datetime.now(UTC).isoformat(),
             "stage_stats": stats or {},
             "error": error,
             "llm_tokens": tokens,
