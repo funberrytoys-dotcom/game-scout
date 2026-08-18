@@ -179,24 +179,43 @@ alter table decisions             enable row level security;
 alter table predictions           enable row level security;
 alter table pipeline_runs         enable row level security;
 
-do $$
-declare
-  tbl text;
-begin
-  foreach tbl in array array[
-    'taxonomy','games','game_snapshots','game_signals','game_reviews',
-    'review_insights','game_taxonomy','reddit_posts','reddit_post_taxonomy',
-    'trend_keywords','trend_snapshots','competition_snapshots',
-    'mechanic_snapshots','clone_reports','opportunities','predictions',
-    'pipeline_runs'
-  ]
-  loop
-    execute format(
-      'create policy %I on public.%I for select to authenticated using (true)',
-      tbl || '_read', tbl
-    );
-  end loop;
-end $$;
+-- Политики читателя расписаны явно, а не циклом в анонимном do-блоке:
+-- SQL-редактор Supabase режет скрипт по точкам с запятой и на долларовых
+-- кавычках падает с «syntax error at end of input».
+create policy taxonomy_read on public.taxonomy
+  for select to authenticated using (true);
+create policy games_read on public.games
+  for select to authenticated using (true);
+create policy game_snapshots_read on public.game_snapshots
+  for select to authenticated using (true);
+create policy game_signals_read on public.game_signals
+  for select to authenticated using (true);
+create policy game_reviews_read on public.game_reviews
+  for select to authenticated using (true);
+create policy review_insights_read on public.review_insights
+  for select to authenticated using (true);
+create policy game_taxonomy_read on public.game_taxonomy
+  for select to authenticated using (true);
+create policy reddit_posts_read on public.reddit_posts
+  for select to authenticated using (true);
+create policy reddit_post_taxonomy_read on public.reddit_post_taxonomy
+  for select to authenticated using (true);
+create policy trend_keywords_read on public.trend_keywords
+  for select to authenticated using (true);
+create policy trend_snapshots_read on public.trend_snapshots
+  for select to authenticated using (true);
+create policy competition_snapshots_read on public.competition_snapshots
+  for select to authenticated using (true);
+create policy mechanic_snapshots_read on public.mechanic_snapshots
+  for select to authenticated using (true);
+create policy clone_reports_read on public.clone_reports
+  for select to authenticated using (true);
+create policy opportunities_read on public.opportunities
+  for select to authenticated using (true);
+create policy predictions_read on public.predictions
+  for select to authenticated using (true);
+create policy pipeline_runs_read on public.pipeline_runs
+  for select to authenticated using (true);
 
 create policy decisions_read on decisions
   for select to authenticated using (true);
