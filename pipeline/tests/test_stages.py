@@ -179,6 +179,37 @@ def test_stage_signals_writes_signals_and_finds_anomaly(db):
     assert rows[2]["is_anomaly"] is False
 
 
+def test_stage_signals_writes_only_known_columns(db):
+    """Каждый ключ строки обязан быть колонкой game_signals.
+
+    Поддельная БД принимает что угодно, настоящая — нет: лишний ключ роняет
+    всю стадию на PGRST204 уже в проде. Список ниже сверен с миграциями.
+    """
+    columns = {
+        "game_id", "date", "velocity_24h", "velocity_7d", "velocity_28d",
+        "acceleration", "rating_change_7d", "rank_change_7d",
+        "days_since_release", "velocity_pct", "acceleration_pct",
+        "is_anomaly", "anomaly_reason",
+        # 0005 и 0006
+        "build_score", "solo_fit_score", "solo_score", "trend_score",
+    }
+
+    db.tables["game_snapshots"] = _snapshots(1, 40)
+    db.tables["games"] = [
+        {"id": 1, "release_date": (D - timedelta(days=5)).isoformat(),
+         "steam_tags": ["Singleplayer", "2D", "Puzzle"]}
+    ]
+    db.tables["taxonomy"] = [
+        {"id": 10, "slug": "merge", "kind": "mechanic", "active": True,
+         "label": "Merge", "aliases": ["merge game"], "build_prior": 9}
+    ]
+
+    daily.stage_signals(D)
+
+    written = db.written["game_signals"][0]
+    assert set(written) <= columns, f"лишние ключи: {set(written) - columns}"
+
+
 def test_stage_signals_is_idempotent_within_a_day(db):
     db.tables["game_snapshots"] = _snapshots(1, 40)
     db.tables["games"] = [{"id": 1, "release_date": (D - timedelta(days=5)).isoformat()}]
