@@ -34,7 +34,29 @@ class Matcher:
     taxonomy_id: int
     slug: str
     pattern: re.Pattern[str]
+    # Термины для поиска в прозе: короткие однословные отброшены.
     terms: tuple[str, ...]
+    # Все термины без отсева — для сопоставления с тегами, где двусмысленности
+    # нет: тег «Merge» это и есть механика, а не слово из предложения.
+    tag_terms: tuple[str, ...] = ()
+
+
+def _all_terms(row: Mapping[str, object]) -> list[str]:
+    """Все написания записи справочника, нормализованные, без отсева."""
+    raw: list[str] = []
+    label = row.get("label")
+    if isinstance(label, str):
+        raw.append(label)
+    aliases = row.get("aliases") or []
+    if isinstance(aliases, Iterable) and not isinstance(aliases, (str, bytes)):
+        raw.extend(str(a) for a in aliases)
+
+    out: list[str] = []
+    for term in (p for t in raw for p in str(t).split("/")):
+        norm = normalize(term)
+        if norm and norm not in out:
+            out.append(norm)
+    return out
 
 
 def _terms_for(row: Mapping[str, object], min_single_word_length: int) -> list[str]:
@@ -73,19 +95,41 @@ def build_matchers(
 ) -> list[Matcher]:
     matchers: list[Matcher] = []
     for row in taxonomy:
-        terms = _terms_for(row, min_single_word_length)
-        if not terms:
+        every = _all_terms(row)
+        if not every:
             continue
-        alternatives = "|".join(r"\s+".join(t.split(" ")) for t in terms)
+        terms = _terms_for(row, min_single_word_length)
+        # Запись, у которой все написания короткие и однословные, для прозы
+        # непригодна — но для тегов вполне годится.
+        alternatives = "|".join(r"\s+".join(t.split(" ")) for t in terms) or r"(?!)"
         matchers.append(
             Matcher(
                 taxonomy_id=int(row["id"]),  # type: ignore[arg-type]
                 slug=str(row.get("slug") or ""),
                 pattern=re.compile(rf"\b(?:{alternatives})\b"),
                 terms=tuple(terms),
+                tag_terms=tuple(every),
             )
         )
     return matchers
+
+
+def match_tags(tags: Iterable[str], matchers: Sequence[Matcher]) -> set[int]:
+    """Механики по тегам Steam.
+
+    Тег — уже отобранный термин, а не слово из предложения: «Merge» в теге
+    это механика слияния, и осторожность, нужная в прозе, здесь только вредит.
+    Поэтому сравниваем целиком и точно, включая короткие однословные названия.
+    """
+    normalized = {normalize(t) for t in tags if t}
+    normalized.discard("")
+    if not normalized:
+        return set()
+    return {
+        m.taxonomy_id
+        for m in matchers
+        if normalized & set(m.tag_terms)
+    }
 
 
 def match_text(text: str, matchers: Sequence[Matcher]) -> set[int]:

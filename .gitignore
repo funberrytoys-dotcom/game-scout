@@ -21,3 +21,6 @@ next-env.d.ts
 # прочее
 .DS_Store
 *.log
+
+# кэш пула релизов Steam и локальные заметки
+.steam_pool.txt

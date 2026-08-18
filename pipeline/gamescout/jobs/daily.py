@@ -361,8 +361,7 @@ def stage_signals(today: date) -> dict[str, Any]:
     matchers = matching.build_matchers(taxonomy)
     build_priors = {
         gid: [
-            prior_by_taxonomy.get(t)
-            for t in matching.match_text(" ".join(game_tags), matchers)
+            prior_by_taxonomy.get(t) for t in matching.match_tags(game_tags, matchers)
         ]
         for gid, game_tags in tags.items()
         if game_tags

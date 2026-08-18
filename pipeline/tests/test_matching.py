@@ -54,3 +54,28 @@ def test_match_posts_keys_by_internal_id():
 
 def test_empty_text_matches_nothing():
     assert matching.match_text("", MATCHERS) == set()
+
+
+# ---------------------------------------------------------------------------
+# Теги: отбор строже прозы не нужен
+# ---------------------------------------------------------------------------
+
+
+def test_short_tag_matches_where_prose_would_not():
+    """Тег «Merge» — это механика, а не слово из предложения про git."""
+    assert matching.match_tags(["Merge", "Indie", "2D"], MATCHERS) == {1}
+    assert matching.match_text("merge two branches", MATCHERS) == set()
+
+
+def test_tag_must_match_whole_term():
+    # Частичное совпадение не считается: «Merger» это не «Merge».
+    assert matching.match_tags(["Merger"], MATCHERS) == set()
+
+
+def test_tags_match_several_mechanics():
+    assert matching.match_tags(["Match-3", "Clicker"], MATCHERS) == {3, 4}
+
+
+def test_no_tags_no_match():
+    assert matching.match_tags([], MATCHERS) == set()
+    assert matching.match_tags(["", "  "], MATCHERS) == set()
