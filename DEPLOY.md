@@ -103,6 +103,18 @@ setx REQUESTS_CA_BUNDLE "%USERPROFILE%\.game-scout-ca.pem"
 После `setx` открыть новый терминал. В GitHub Actions этого не требуется —
 там антивируса нет.
 
+То же самое ломает и веб: Node отвергает соединение с Supabase с ошибкой
+`UNABLE_TO_VERIFY_LEAF_SIGNATURE`, а страницы при этом отдаются пустыми —
+запрос падает молча. Лечится флагом, который заставляет Node доверять
+системному хранилищу сертификатов, куда AVG свой корень и кладёт:
+
+```powershell
+setx NODE_OPTIONS "--use-system-ca"
+```
+
+В `.claude/launch.json` он уже прописан, так что запуск через preview
+работает и без глобальной переменной.
+
 ---
 
 ## 4. GitHub
