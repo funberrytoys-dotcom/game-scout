@@ -45,12 +45,26 @@ def daily_deltas(series: Mapping[date, int]) -> dict[date, float]:
 
 
 def velocity(deltas: Mapping[date, float], as_of: date, window: int) -> float | None:
-    """Среднесуточная скорость за `window` дней, заканчивая `as_of` включительно."""
+    """Среднесуточная скорость за `window` дней, заканчивая `as_of` включительно.
+
+    Знаменатель — не длина окна, а число дней, за которые данные вообще
+    существуют. Игра, вышедшая вчера и набравшая 168 отзывов, идёт со
+    скоростью 168 в день, а не 24: делить на семь дней, пяти из которых
+    игра ещё не существовала, значит систематически занижать самые свежие
+    релизы — то есть ровно те, ради которых система и работает.
+
+    Для игры с полной историей поведение прежнее: окно покрыто целиком,
+    знаменатель совпадает с `window`.
+    """
     start = as_of - timedelta(days=window - 1)
-    values = [v for d, v in deltas.items() if start <= d <= as_of]
-    if not values:
+    points = {d: v for d, v in deltas.items() if start <= d <= as_of}
+    if not points:
         return None
-    return sum(values) / window
+    # Считаем от первого дня с данными до as_of: если ряд оборвался раньше
+    # as_of, пустые дни в конце всё равно попадут в знаменатель и честно
+    # опустят скорость.
+    covered = (as_of - min(points)).days + 1
+    return sum(points.values()) / covered
 
 
 def acceleration(

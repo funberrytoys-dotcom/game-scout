@@ -62,7 +62,13 @@ class FakeDB:
             if existing:
                 existing.update(row)
             else:
-                store.append(dict(row))
+                fresh = dict(row)
+                # Настоящий Postgres выдаёт id сам. Без этого тест проверял бы
+                # не тот сценарий, что бывает в жизни.
+                if "id" not in fresh:
+                    used = [int(r["id"]) for r in store if isinstance(r.get("id"), int)]
+                    fresh["id"] = (max(used) + 1) if used else 1
+                store.append(fresh)
         return len(rows)
 
     def upsert_returning(self, table, rows, on_conflict):
@@ -185,6 +191,53 @@ def test_stage_signals_is_idempotent_within_a_day(db):
     # ни менять их содержимое.
     assert db.tables["game_signals"] == first
     assert len(db.tables["game_signals"]) == 1
+
+
+# ---------------------------------------------------------------------------
+# steam: запись порциями
+# ---------------------------------------------------------------------------
+
+
+class FakeSummary:
+    def __init__(self, total, positive):
+        self.total = total
+        self.positive = positive
+        self.negative = total - positive
+
+    @property
+    def positive_percent(self):
+        return round(100 * self.positive / self.total, 2) if self.total else None
+
+
+def test_flush_steam_writes_games_then_snapshots(db):
+    """Порция пишется целиком: сначала games, потом снимки по новым id."""
+    db.tables["games"] = [{"id": 7, "steam_appid": 100}]
+
+    details = {
+        100: {"steam_appid": 100, "name": "Уже известная"},
+        200: {"steam_appid": 200, "name": "Новая"},
+    }
+    measures = {
+        100: {"summary": FakeSummary(150, 140), "followers": None, "price_cents": 999},
+        200: {"summary": FakeSummary(20, 20), "followers": 4000, "price_cents": None},
+    }
+    # У известной игры вчера было 120 отзывов — суточная дельта равна 30.
+    written = daily._flush_steam(D, details, measures, yesterday={7: 120})
+
+    assert written == 2
+    snaps = {s["game_id"]: s for s in db.written["game_snapshots"]}
+    assert snaps[7]["reviews_delta_24h"] == 30
+    assert snaps[7]["positive_percent"] == pytest.approx(93.33)
+    assert snaps[7]["source"] == "live"
+    # У новой игры вчерашнего замера нет — дельта не выдумывается.
+    new_id = next(k for k in snaps if k != 7)
+    assert snaps[new_id]["reviews_delta_24h"] is None
+    assert snaps[new_id]["followers"] == 4000
+
+
+def test_flush_steam_on_empty_batch_does_nothing(db):
+    assert daily._flush_steam(D, {}, {}, yesterday={}) == 0
+    assert "game_snapshots" not in db.written
 
 
 # ---------------------------------------------------------------------------

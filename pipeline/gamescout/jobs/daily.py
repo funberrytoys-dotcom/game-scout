@@ -146,8 +146,19 @@ def stage_steam(today: date) -> dict[str, Any]:
 
     work = list(dict.fromkeys([*discovered, *upcoming, *hot, *cold]))[:max_per_run]
 
+    # Вчерашние итоги нужны для суточной дельты — берём один раз на прогон.
+    yesterday = {
+        int(r["game_id"]): r.get("reviews_total")
+        for r in select_all(
+            "game_snapshots",
+            "game_id,reviews_total",
+            filters={"date": _iso(today - timedelta(days=1))},
+        )
+    }
+
     details: dict[int, dict[str, Any]] = {}
     measures: dict[int, dict[str, Any]] = {}
+    written = 0
     skipped = {
         "not_a_game": 0,
         "excluded_tag": 0,
@@ -224,18 +235,46 @@ def stage_steam(today: date) -> dict[str, Any]:
             "followers": followers,
             "price_cents": (details.get(appid) or known or {}).get("price_cents"),
         }
-        if i % 50 == 0:
-            log.info("steam: обработано %s из %s", i, len(work))
+
+        # Пишем порциями, а не одним куском в конце. Полный опрос идёт
+        # больше часа, и всё это время незаписанные данные висят в памяти:
+        # любой обрыв — GitHub Actions по таймауту, убитый процесс — стирал
+        # бы час работы целиком.
+        if len(measures) >= FLUSH_EVERY:
+            written += _flush_steam(today, details, measures, yesterday)
+            details, measures = {}, {}
+            log.info("steam: обработано %s из %s, записано снимков %s", i, len(work), written)
+
+    written += _flush_steam(today, details, measures, yesterday)
+
+    return {
+        "discovered": len(discovered),
+        "upcoming": len(upcoming),
+        "polled": len(work),
+        "snapshots": written,
+        "skipped": skipped,
+    }
+
+
+# Через сколько собранных игр сбрасывать порцию в БД.
+FLUSH_EVERY = 40
+
+
+def _flush_steam(
+    today: date,
+    details: dict[int, dict[str, Any]],
+    measures: dict[int, dict[str, Any]],
+    yesterday: dict[int, Any],
+) -> int:
+    """Записать порцию: сначала games, потом снимки по полученным id."""
+    if not measures:
+        return 0
 
     upsert("games", list(details.values()), on_conflict="steam_appid")
-
-    ids = {int(r["steam_appid"]): int(r["id"]) for r in select_all("games", "id,steam_appid")}
-    yesterday = {
-        int(r["game_id"]): r.get("reviews_total")
+    ids = {
+        int(r["steam_appid"]): int(r["id"])
         for r in select_all(
-            "game_snapshots",
-            "game_id,reviews_total",
-            filters={"date": _iso(today - timedelta(days=1))},
+            "games", "id,steam_appid", filters={"steam_appid": list(measures)}
         )
     }
 
@@ -246,10 +285,11 @@ def stage_steam(today: date) -> dict[str, Any]:
             continue
         summary = m["summary"]
         prev = yesterday.get(game_id)
-        delta = None
-        if summary is not None and prev is not None:
-            delta = max(summary.total - int(prev), 0)
-
+        delta = (
+            max(summary.total - int(prev), 0)
+            if summary is not None and prev is not None
+            else None
+        )
         snapshots.append(
             {
                 "game_id": game_id,
@@ -266,15 +306,7 @@ def stage_steam(today: date) -> dict[str, Any]:
         )
 
     upsert("game_snapshots", snapshots, on_conflict="game_id,date")
-
-    return {
-        "discovered": len(discovered),
-        "upcoming": len(upcoming),
-        "polled": len(work),
-        "games_updated": len(details),
-        "snapshots": len(snapshots),
-        "skipped": skipped,
-    }
+    return len(snapshots)
 
 
 def _still_tracked(row: dict[str, Any], today: date, track_days: int) -> bool:

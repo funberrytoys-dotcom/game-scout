@@ -46,6 +46,26 @@ def test_velocity_and_acceleration():
     assert signals.acceleration(deltas, D, 7) == pytest.approx(1.0)
 
 
+def test_velocity_does_not_penalise_a_game_younger_than_the_window():
+    # Игра вышла вчера и набрала 168 отзывов. Это 168 в день, а не 24:
+    # делить на семь дней, пяти из которых игры не существовало, значит
+    # занижать именно свежие релизы — цель всей системы.
+    assert signals.velocity({D: 168.0}, D, 7) == pytest.approx(168.0)
+    assert signals.velocity({D: 60.0, D - timedelta(days=1): 40.0}, D, 7) == pytest.approx(50.0)
+
+
+def test_velocity_unchanged_for_full_window():
+    deltas = {D - timedelta(days=i): 10.0 for i in range(7)}
+    assert signals.velocity(deltas, D, 7) == pytest.approx(10.0)
+
+
+def test_velocity_counts_trailing_silence():
+    # Ряд оборвался три дня назад: пустые дни в конце обязаны попасть
+    # в знаменатель, иначе молчащая игра выглядит растущей.
+    deltas = {D - timedelta(days=i): 70.0 for i in (4, 5, 6)}
+    assert signals.velocity(deltas, D, 7) == pytest.approx(30.0)
+
+
 def test_acceleration_none_on_tiny_base():
     # Деление на околоноль даёт бессмысленные тысячи процентов.
     deltas = {D: 50.0, D - timedelta(days=7): 0.0}
