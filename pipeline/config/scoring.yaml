@@ -70,6 +70,63 @@ significance:
   min_consecutive_days_rising: 2
 
 # ---------------------------------------------------------------------------
+# Пригодность к повторению в одиночку.
+#
+# Считается по тегам Steam и build_prior справочника, без модели. Это оценка
+# по косвенным признакам: она доступна сразу по всем играм и стоит ноль,
+# тогда как Clone Hunter разбирает пятнадцать штук в день и стоит денег.
+# ---------------------------------------------------------------------------
+solo:
+  weights:
+    build: 0.35        # простота паттерна
+    solo_fit: 0.30     # подъёмность одному человеку
+    trend: 0.25        # растёт ли сейчас
+    quality: 0.10      # приняли ли игроки
+
+  # Не «сложнее на сколько-то», а просто не про одного разработчика.
+  # Наличие любого из этих тегов обнуляет пригодность.
+  blockers:
+    - MMORPG
+    - Massively Multiplayer
+    - MOBA
+    - Battle Royale
+    - Open World
+    - Open World Survival Craft
+    - Hero Shooter
+    - Team-Based
+
+  # Тянут вниз, но не убивают: каждый тег отнимает заметную долю.
+  heavy:
+    - Multiplayer
+    - Co-op
+    - Online Co-Op
+    - PvP
+    - PvE
+    - RPG
+    - Story Rich
+    - Simulation
+    - Procedural Generation
+    - 3D
+    - Realistic
+    - VR
+
+  # Признаки того, что игру делает один человек за разумный срок.
+  boosters:
+    - Singleplayer
+    - 2D
+    - Pixel Graphics
+    - Minimalist
+    - Casual
+    - Puzzle
+    - Arcade
+    - Idler
+    - Clicker
+    - Short
+    - Hand-drawn
+    - Top-Down
+    - Point & Click
+
+# ---------------------------------------------------------------------------
 # Конкуренция
 # ---------------------------------------------------------------------------
 competition:

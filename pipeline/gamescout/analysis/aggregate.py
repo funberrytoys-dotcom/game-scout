@@ -18,7 +18,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from . import competition as comp
-from . import scoring
+from . import scoring, solo
 from . import signals as sig
 
 # ---------------------------------------------------------------------------
@@ -94,6 +94,9 @@ def game_signal_rows(
     snapshots: Sequence[Mapping[str, Any]],
     release_dates: Mapping[int, date | None],
     rules: Mapping[str, float],
+    tags: Mapping[int, Sequence[str]] | None = None,
+    build_priors: Mapping[int, Sequence[int | None]] | None = None,
+    solo_cfg: Mapping[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Строки game_signals за `today`.
 
@@ -163,6 +166,20 @@ def game_signal_rows(
         )
         row["is_anomaly"] = is_anomaly
         row["anomaly_reason"] = reason
+
+        # Оценка «потянет ли один человек». Считается по тегам и справочнику,
+        # без модели, поэтому есть у всех игр, а не только у аномалий.
+        if solo_cfg is not None:
+            row.update(
+                solo.score_game(
+                    tags=(tags or {}).get(gid, []),
+                    build_priors=(build_priors or {}).get(gid, []),
+                    velocity_pct=row["velocity_pct"],
+                    acceleration=row["acceleration"],
+                    positive_percent=as_float(positive.get(gid, {}).get(today)),
+                    config=solo_cfg,
+                )
+            )
         rows.append(row)
 
     return rows

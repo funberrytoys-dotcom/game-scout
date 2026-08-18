@@ -337,8 +337,8 @@ def stage_signals(today: date) -> dict[str, Any]:
     августа несопоставимы, перцентиль по всей истории — это медленный дрейф,
     а не сигнал.
     """
-    cfg = load_config().steam
-    rules = cfg.get("anomaly", {})
+    cfg = load_config()
+    rules = cfg.steam.get("anomaly", {})
 
     snapshots = select_all(
         "game_snapshots",
@@ -346,21 +346,47 @@ def stage_signals(today: date) -> dict[str, Any]:
         gte={"date": _iso(today - timedelta(days=60))},
         lte={"date": _iso(today)},
     )
-    release_dates = {
-        int(g["id"]): agg.as_date(g.get("release_date"))
-        for g in select_all("games", "id,release_date")
+    games = select_all("games", "id,release_date,steam_tags")
+    release_dates = {int(g["id"]): agg.as_date(g.get("release_date")) for g in games}
+    tags = {int(g["id"]): (g.get("steam_tags") or []) for g in games}
+
+    # Сложность паттерна берётся из справочника: теги игры сопоставляются
+    # с механиками по алиасам, у каждой механики руками проставлен build_prior.
+    taxonomy = [
+        r
+        for r in select_all("taxonomy", "id,slug,label,aliases,kind,active,build_prior")
+        if r.get("active")
+    ]
+    prior_by_taxonomy = {int(r["id"]): r.get("build_prior") for r in taxonomy}
+    matchers = matching.build_matchers(taxonomy)
+    build_priors = {
+        gid: [
+            prior_by_taxonomy.get(t)
+            for t in matching.match_text(" ".join(game_tags), matchers)
+        ]
+        for gid, game_tags in tags.items()
+        if game_tags
     }
 
     rows = agg.game_signal_rows(
-        today=today, snapshots=snapshots, release_dates=release_dates, rules=rules
+        today=today,
+        snapshots=snapshots,
+        release_dates=release_dates,
+        rules=rules,
+        tags=tags,
+        build_priors=build_priors,
+        solo_cfg=cfg.scoring.get("solo", {}),
     )
     upsert("game_signals", rows, on_conflict="game_id,date")
 
     anomalies = [r for r in rows if r["is_anomaly"]]
+    scored = [r for r in rows if r.get("solo_score") is not None]
+    top = sorted(scored, key=lambda r: -r["solo_score"])[:5]
     return {
         "games": len(rows),
         "anomalies": len(anomalies),
-        "top": [r["anomaly_reason"] for r in anomalies[:5]],
+        "with_tags": sum(1 for t in tags.values() if t),
+        "top_solo": [(r["game_id"], r["solo_score"]) for r in top],
     }
 
 

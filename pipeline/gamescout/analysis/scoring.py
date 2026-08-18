@@ -42,6 +42,17 @@ def _weighted(
     return sum(v * w for v, w in present.values()) / total_weight
 
 
+def blend(
+    components: Mapping[str, float | None], weights: Mapping[str, float]
+) -> float | None:
+    """Взвешенная сумма с перенормировкой — публичная обёртка над _weighted.
+
+    Нужна другим модулям: правило «отсутствующая компонента перераспределяет
+    вес, а не обнуляет балл» должно быть одно на весь проект.
+    """
+    return _weighted(components, weights)
+
+
 def trend_score(
     *,
     steam: float | None,
