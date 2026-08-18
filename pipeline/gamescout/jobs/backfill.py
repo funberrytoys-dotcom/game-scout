@@ -83,6 +83,7 @@ def run(
     days: int | None = None,
     limit: int | None = None,
     appids: list[int] | None = None,
+    pool: int | None = None,
     dry_run: bool = False,
     force: bool = False,
     today: date | None = None,
@@ -109,9 +110,8 @@ def run(
         # последних дня — то есть ровно то, чего у системы и так навалом.
         # Поэтому берём глубокий пул и идём по нему с шагом: покрытие
         # получается равномерным по всему окну.
-        pool = steam.discover(
-            unreleased=False, max_games=int(bf.get("discovery_pool", 10000))
-        )
+        pool_size = pool or int(bf.get("discovery_pool", 10000))
+        pool = steam.discover(unreleased=False, max_games=pool_size)
         step = max(1, len(pool) // max(max_games * 2, 1))
         candidates = pool[::step]
         log.info(
@@ -261,6 +261,11 @@ def main() -> int:
     parser.add_argument("--limit", type=int, help="сколько игр восстановить")
     parser.add_argument("--appids", help="конкретные appid через запятую")
     parser.add_argument(
+        "--pool",
+        type=int,
+        help="глубина списка релизов; меньше — быстрее проба, уже покрытие",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="ничего не писать в БД, только показать, что получилось бы",
@@ -281,6 +286,7 @@ def main() -> int:
         days=args.days,
         limit=args.limit,
         appids=appids,
+        pool=args.pool,
         dry_run=args.dry_run,
         force=args.force,
     )
