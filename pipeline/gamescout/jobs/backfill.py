@@ -25,7 +25,6 @@ import argparse
 import logging
 import sys
 import time
-from collections import Counter
 from datetime import date, timedelta
 from typing import Any
 
@@ -64,18 +63,42 @@ def _game_row(game: SteamGame) -> dict[str, Any]:
     }
 
 
-def _already_done(today: date) -> dict[int, int]:
-    """game_id -> сколько дней истории уже восстановлено."""
-    rows = select_all(
+def _restored_depth(today: date) -> dict[int, tuple[date, int]]:
+    """game_id -> (самая ранняя восстановленная дата, число дней).
+
+    Нужно для возобновления. Считать «готово» по числу дней нельзя: игра,
+    вышедшая неделю назад, тридцати дней истории не наберёт никогда и на
+    каждом перезапуске качалась бы заново.
+    """
+    out: dict[int, tuple[date, int]] = {}
+    for row in select_all(
         "game_snapshots",
         "game_id,date,source",
         gte={"date": (today - timedelta(days=400)).isoformat()},
-    )
-    counter: Counter[int] = Counter()
-    for row in rows:
-        if row.get("source") == "backfill":
-            counter[int(row["game_id"])] += 1
-    return dict(counter)
+    ):
+        if row.get("source") != "backfill":
+            continue
+        day = agg.as_date(row.get("date"))
+        if day is None:
+            continue
+        game_id = int(row["game_id"])
+        first, count = out.get(game_id, (day, 0))
+        out[game_id] = (min(first, day), count + 1)
+    return out
+
+
+def _is_done(
+    depth: tuple[date, int] | None, released: date | None, cutoff: date
+) -> bool:
+    """Глубже уже не копнуть: дошли до релиза, до края окна или до 30 дней."""
+    if depth is None:
+        return False
+    first, count = depth
+    if count >= ENOUGH_HISTORY_DAYS:
+        return True
+    if released is not None and first <= released:
+        return True
+    return first <= cutoff
 
 
 def run(
@@ -118,16 +141,18 @@ def run(
             "пул %s релизов, шаг %s, к проверке %s игр", len(pool), step, len(candidates)
         )
 
-    known_ids: dict[int, int] = {}
-    history_days: dict[int, int] = {}
-    if not dry_run:
-        known_ids = {
-            int(r["steam_appid"]): int(r["id"])
-            for r in select_all("games", "id,steam_appid")
-        }
-        history_days = _already_done(today)
-
     cutoff = today - timedelta(days=days)
+
+    known_ids: dict[int, int] = {}
+    released_at: dict[int, date | None] = {}
+    depth: dict[int, tuple[date, int]] = {}
+    if not dry_run:
+        rows = select_all("games", "id,steam_appid,release_date")
+        known_ids = {int(r["steam_appid"]): int(r["id"]) for r in rows}
+        released_at = {
+            int(r["id"]): agg.as_date(r.get("release_date")) for r in rows
+        }
+        depth = _restored_depth(today)
     stats = {
         "candidates": len(candidates),
         "restored": 0,
@@ -146,7 +171,9 @@ def run(
             break
 
         game_id = known_ids.get(appid)
-        if not force and game_id is not None and history_days.get(game_id, 0) >= ENOUGH_HISTORY_DAYS:
+        if not force and game_id is not None and _is_done(
+            depth.get(game_id), released_at.get(game_id), cutoff
+        ):
             stats["skipped_done"] += 1
             continue
 
