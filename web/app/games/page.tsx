@@ -1,17 +1,62 @@
+import Link from "next/link";
+
+import { GameCard } from "@/components/game-card";
 import { EmptyState } from "@/components/empty-state";
-import { fmtDate, fmtNum, fmtPrice } from "@/lib/format";
+import { fmtDate } from "@/lib/format";
 import { db } from "@/lib/supabase/server";
 import type { GameRow } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
+/**
+ * Дашборд игр.
+ *
+ * Три вопроса, на которые отвечает страница, в порядке важности для того,
+ * кто делает прототипы в одиночку: это просто? это потянет один человек?
+ * это растёт? Сортировка по умолчанию — по итоговому баллу, а не по
+ * скорости: скорость запаздывает, и топ по ней это вчерашние новости.
+ */
+
+const SORTS = {
+  solo: { column: "solo_score", label: "по соло-баллу" },
+  trend: { column: "velocity_pct", label: "по тренду" },
+  fresh: { column: "days_since_release", label: "по свежести", asc: true },
+} as const;
+
+type SortKey = keyof typeof SORTS;
+
+function Tab({
+  href,
+  active,
+  children,
+}: {
+  href: string;
+  active: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <Link
+      href={href}
+      className={
+        active
+          ? "rounded-full bg-[var(--color-surface)] px-3 py-1 text-xs text-[var(--color-ink)]"
+          : "rounded-full px-3 py-1 text-xs text-[var(--color-muted)] hover:text-[var(--color-ink-2)]"
+      }
+    >
+      {children}
+    </Link>
+  );
+}
+
 export default async function GamesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ all?: string }>;
+  searchParams: Promise<{ all?: string; sort?: string }>;
 }) {
-  const { all } = await searchParams;
+  const { all, sort } = await searchParams;
   const onlyAnomalies = all !== "1";
+  const sortKey: SortKey = sort && sort in SORTS ? (sort as SortKey) : "solo";
+  const order = SORTS[sortKey];
 
   const { data: dateData } = await db()
     .from("game_signals")
@@ -29,111 +74,90 @@ export default async function GamesPage({
     );
   }
 
-  let query = db()
-    .from("v_fast_growing_games")
-    .select("*")
-    .eq("date", date)
-    .order("velocity_7d", { ascending: false, nullsFirst: false })
-    .limit(100);
+  // Сортировка по колонке, которой может ещё не быть: миграции применяются
+  // руками, и до 0005 вьюха не знает про solo_score. Тогда падать нельзя —
+  // пустой экран выглядел бы как «данных нет», хотя данные есть.
+  async function fetchBy(column: string, ascending: boolean) {
+    let q = db()
+      .from("v_fast_growing_games")
+      .select("*")
+      .eq("date", date)
+      .order(column, { ascending, nullsFirst: false })
+      .limit(120);
+    if (onlyAnomalies) q = q.eq("is_anomaly", true);
+    return q;
+  }
 
-  if (onlyAnomalies) query = query.eq("is_anomaly", true);
-
-  const { data } = await query;
+  let { data, error } = await fetchBy(
+    order.column,
+    "asc" in order ? order.asc : false,
+  );
+  if (error) {
+    ({ data } = await fetchBy("velocity_7d", false));
+  }
   const rows = (data ?? []) as GameRow[];
+
+  const anomalies = rows.filter((r) => r.is_anomaly).length;
+  const buildable = rows.filter((r) => (r.solo_score ?? 0) >= 60).length;
+  const withAi = rows.filter((r) => r.ai_disclosure).length;
+
+  const base = onlyAnomalies ? "/games" : "/games?all=1";
+  const sep = onlyAnomalies ? "?" : "&";
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h1 className="text-2xl font-semibold tracking-tight">
-          {onlyAnomalies ? "Аномалии роста" : "Все отслеживаемые игры"}
-        </h1>
-        <div className="flex items-center gap-3 text-sm">
-          <a
-            href={onlyAnomalies ? "/games?all=1" : "/games"}
-            className="text-[var(--color-ink-2)] hover:text-[var(--color-ink)] hover:underline"
-          >
-            {onlyAnomalies ? "показать все" : "только аномалии"}
-          </a>
-          <span className="text-[var(--color-muted)]">{fmtDate(date)}</span>
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">
+            {onlyAnomalies ? "Аномалии роста" : "Все отслеживаемые игры"}
+          </h1>
+          <p className="mt-1 text-sm text-[var(--color-muted)]">
+            {rows.length} игр · {anomalies} аномалий · {buildable} с баллом 60+ ·{" "}
+            {withAi} с раскрытием ИИ · {fmtDate(date)}
+          </p>
         </div>
-      </div>
+
+        <nav className="flex items-center gap-1">
+          <Tab href="/games" active={onlyAnomalies}>
+            только аномалии
+          </Tab>
+          <Tab href="/games?all=1" active={!onlyAnomalies}>
+            все
+          </Tab>
+          <span className="mx-1 text-[var(--color-grid)]">|</span>
+          {(Object.keys(SORTS) as SortKey[]).map((key) => (
+            <Tab
+              key={key}
+              href={`${base}${sep}sort=${key}`}
+              active={sortKey === key}
+            >
+              {SORTS[key].label}
+            </Tab>
+          ))}
+        </nav>
+      </header>
 
       {rows.length === 0 ? (
         <EmptyState
-          title="Сегодня аномалий нет."
-          hint="Маленькая игра с резким ростом — редкое событие. Пустой список это нормально."
+          title="Ни одна игра не прошла фильтры."
+          hint="Тихий день — это валидный ответ. Посмотри все отслеживаемые игры или вернись завтра."
         />
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-[var(--color-hairline)] bg-[var(--color-surface)]">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-[var(--color-grid)] text-left text-[11px] uppercase tracking-wide text-[var(--color-muted)]">
-                <th className="px-4 py-3 font-normal">Игра</th>
-                <th className="px-4 py-3 text-right font-normal">Отзывов</th>
-                <th className="px-4 py-3 text-right font-normal">В день (7д)</th>
-                <th className="px-4 py-3 text-right font-normal">Ускорение</th>
-                <th className="px-4 py-3 text-right font-normal">Позитив</th>
-                <th className="px-4 py-3 text-right font-normal">Дней с релиза</th>
-                <th className="px-4 py-3 text-right font-normal">Цена</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr
-                  key={row.game_id}
-                  className="border-b border-[var(--color-grid)] last:border-0 hover:bg-white/[0.02]"
-                >
-                  <td className="px-4 py-2.5">
-                    <a
-                      href={row.url ?? `https://store.steampowered.com/app/${row.steam_appid}/`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="hover:underline"
-                    >
-                      {row.name}
-                    </a>
-                    {row.anomaly_reason && (
-                      <p className="text-xs text-[var(--color-muted)]">{row.anomaly_reason}</p>
-                    )}
-                  </td>
-                  <td className="px-4 py-2.5 text-right tabular">
-                    {fmtNum(row.reviews_total)}
-                  </td>
-                  <td className="px-4 py-2.5 text-right tabular">
-                    {fmtNum(row.velocity_7d, 0)}
-                  </td>
-                  <td
-                    className="px-4 py-2.5 text-right tabular"
-                    style={{
-                      color:
-                        row.acceleration && row.acceleration > 0
-                          ? "var(--color-good)"
-                          : "var(--color-ink-2)",
-                    }}
-                  >
-                    {row.acceleration === null
-                      ? "—"
-                      : `${row.acceleration > 0 ? "+" : ""}${Math.round(row.acceleration * 100)}%`}
-                  </td>
-                  <td className="px-4 py-2.5 text-right tabular text-[var(--color-ink-2)]">
-                    {row.positive_percent === null ? "—" : `${row.positive_percent}%`}
-                  </td>
-                  <td className="px-4 py-2.5 text-right tabular text-[var(--color-ink-2)]">
-                    {fmtNum(row.days_since_release)}
-                  </td>
-                  <td className="px-4 py-2.5 text-right tabular text-[var(--color-ink-2)]">
-                    {fmtPrice(row.price_cents)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {rows.map((row) => (
+            <li key={row.game_id}>
+              <GameCard row={row} />
+            </li>
+          ))}
+        </ul>
       )}
 
-      <p className="text-xs text-[var(--color-muted)]">
-        Скорость набора отзывов — запаздывающий индикатор: когда игра делает
-        +700 в день, её увидели все. Ищи маленькие с высоким ускорением.
+      <p className="text-xs leading-relaxed text-[var(--color-muted)]">
+        Балл считается без модели: простота — из <span className="text-[var(--color-ink-2)]">build_prior</span>{" "}
+        механик справочника, соло-пригодность — из тегов Steam, тренд — из
+        перцентиля скорости и ускорения. Это оценка по косвенным признакам,
+        доступная сразу по всем играм. Разбор Clone Hunter точнее, но идёт
+        только по верхушке и стоит денег.
       </p>
     </div>
   );

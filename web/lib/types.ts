@@ -73,9 +73,16 @@ export interface GameRow {
   days_since_release: number | null;
   is_anomaly: boolean;
   anomaly_reason: string | null;
+  solo_score: number | null;
   reviews_total: number | null;
   positive_percent: number | null;
   followers: number | null;
+  ai_disclosure: string | null;
+  build_score: number | null;
+  solo_fit_score: number | null;
+  trend_score: number | null;
+  short_desc: string | null;
+  developer: string | null;
 }
 
 export interface MechanicBoardRow {
