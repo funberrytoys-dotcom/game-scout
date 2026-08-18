@@ -26,6 +26,7 @@ import logging
 import sys
 import time
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Any
 
 from ..analysis import aggregate as agg
@@ -107,6 +108,7 @@ def run(
     limit: int | None = None,
     appids: list[int] | None = None,
     pool: int | None = None,
+    pool_file: str | None = None,
     dry_run: bool = False,
     force: bool = False,
     today: date | None = None,
@@ -134,7 +136,18 @@ def run(
         # Поэтому берём глубокий пул и идём по нему с шагом: покрытие
         # получается равномерным по всему окну.
         pool_size = pool or int(bf.get("discovery_pool", 10000))
-        pool = steam.discover(unreleased=False, max_games=pool_size)
+        # Сбор пула — 200 запросов к поиску подряд, самая рискованная часть
+        # по лимитам. Делаем его один раз и кладём на диск: перезапуск после
+        # обрыва не должен стоить ещё двухсот запросов.
+        cache = Path(pool_file) if pool_file else None
+        if cache is not None and cache.exists():
+            pool = [int(x) for x in cache.read_text().split() if x.strip().isdigit()]
+            log.info("пул взят из %s", cache)
+        else:
+            pool = steam.discover(unreleased=False, max_games=pool_size)
+            if cache is not None:
+                cache.write_text(chr(10).join(str(a) for a in pool), encoding="utf-8")
+                log.info("пул сохранён в %s", cache)
         step = max(1, len(pool) // max(max_games * 2, 1))
         candidates = pool[::step]
         log.info(
@@ -288,6 +301,10 @@ def main() -> int:
     parser.add_argument("--limit", type=int, help="сколько игр восстановить")
     parser.add_argument("--appids", help="конкретные appid через запятую")
     parser.add_argument(
+        "--pool-file",
+        help="файл со списком appid; если есть — берётся оттуда, иначе туда пишется",
+    )
+    parser.add_argument(
         "--pool",
         type=int,
         help="глубина списка релизов; меньше — быстрее проба, уже покрытие",
@@ -314,6 +331,7 @@ def main() -> int:
         limit=args.limit,
         appids=appids,
         pool=args.pool,
+        pool_file=args.pool_file,
         dry_run=args.dry_run,
         force=args.force,
     )

@@ -10,7 +10,9 @@
 
 http:
   user_agent: "game-scout/0.1 (+https://github.com/YOURNAME/game-scout)"
-  requests_per_minute: 30
+  # Снижено с 30 после 429: сбор глубокого пула — это 200 запросов к поиску
+  # подряд, и на таком темпе Steam выдаёт временный бан по IP.
+  requests_per_minute: 15
   timeout_seconds: 20
   max_retries: 4
   backoff_base_seconds: 2
