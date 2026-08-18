@@ -64,6 +64,15 @@ class SteamGame:
 
 
 @dataclass
+class PageDetails:
+    """То, что есть только в HTML страницы игры."""
+
+    tags: list[str] = field(default_factory=list)
+    # Раскрытие про генеративный ИИ. None — раздела на странице нет.
+    ai_disclosure: str | None = None
+
+
+@dataclass
 class ReviewSummary:
     total: int
     positive: int
@@ -222,17 +231,26 @@ class SteamClient:
             url=f"{STORE}/app/{appid}/",
         )
 
-    def user_tags(self, appid: int) -> list[str]:
-        """Пользовательские теги со страницы игры.
+    def page_details(self, appid: int) -> PageDetails:
+        """Всё, что есть только в HTML страницы, за один запрос.
 
         appdetails отдаёт только жанры («Indie», «Casual»), которые для
         поиска механик бесполезны. Реальная информация — в пользовательских
-        тегах, а они есть только в HTML страницы.
+        тегах, а они есть только на странице. Там же лежит раскрытие про
+        генеративный ИИ: Steam требует его от разработчиков, и это отдельный
+        интересный срез — видно, какие игры с ИИ реально продаются.
         """
-        resp = self._get(f"{STORE}/app/{appid}/")
-        soup = BeautifulSoup(resp.text, "html.parser")
+        soup = BeautifulSoup(self._get(f"{STORE}/app/{appid}/").text, "html.parser")
+
         tags = [a.get_text(strip=True) for a in soup.select("a.app_tag")]
-        return [t for t in tags if t and t != "+"]
+        return PageDetails(
+            tags=[t for t in tags if t and t != "+"],
+            ai_disclosure=_parse_ai_disclosure(soup),
+        )
+
+    def user_tags(self, appid: int) -> list[str]:
+        """Только теги. Оставлено ради простых вызовов и тестов."""
+        return self.page_details(appid).tags
 
     def followers(self, appid: int) -> int | None:
         """Количество подписчиков страницы.
@@ -325,6 +343,30 @@ class SteamClient:
                 return
             seen_cursors.add(next_cursor)
             cursor = next_cursor
+
+
+AI_HEADING = "AI Generated Content Disclosure"
+AI_PREAMBLE = "The developers describe how their game uses AI Generated Content like this:"
+
+
+def _parse_ai_disclosure(soup: BeautifulSoup) -> str | None:
+    """Текст раскрытия про генеративный ИИ, если он есть на странице.
+
+    Steam кладёт его обычным блоком описания, без отдельного класса, поэтому
+    ищем по заголовку и отрезаем служебную преамбулу.
+    """
+    node = soup.find(string=lambda s: s and AI_HEADING in s)
+    if node is None:
+        return None
+    block = node.find_parent(["div", "section"])
+    if block is None:
+        return None
+
+    text = block.get_text(" ", strip=True)
+    for marker in (AI_PREAMBLE, AI_HEADING):
+        if marker in text:
+            text = text.split(marker, 1)[1].strip()
+    return text[:2000] or None
 
 
 def _parse_release_date(raw: str | None) -> date | None:

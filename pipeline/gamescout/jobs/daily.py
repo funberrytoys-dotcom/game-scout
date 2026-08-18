@@ -166,9 +166,10 @@ def stage_steam(today: date) -> dict[str, Any]:
                     continue
                 # Пользовательские теги обязательны: жанры из appdetails
                 # («Indie», «Casual») для поиска механик бесполезны.
-                tags = steam.user_tags(appid)
-                if tags:
-                    game.tags = tags
+                # Тем же запросом забираем раскрытие про генеративный ИИ.
+                page = steam.page_details(appid)
+                if page.tags:
+                    game.tags = page.tags
                 if exclude & {t.lower() for t in game.tags}:
                     skipped["excluded_tag"] += 1
                     continue
@@ -195,6 +196,7 @@ def stage_steam(today: date) -> dict[str, Any]:
                     "steam_tags": game.tags,
                     "short_desc": game.short_desc,
                     "header_image": game.header_image,
+                    "ai_disclosure": page.ai_disclosure,
                     "updated_at": _now(),
                 }
                 is_released = game.is_released
