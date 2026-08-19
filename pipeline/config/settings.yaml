@@ -8,7 +8,13 @@ run:
 
 stages:
   steam: true
-  reddit: true
+  # Выключен до одобрения заявки на API. С ноября 2025 у Reddit действует
+  # Responsible Builder Policy: самостоятельно создать OAuth-приложение нельзя,
+  # доступ выдаётся вручную по заявке. Пока ключей нет, стадия падала бы каждую
+  # ночь и метила прогон как failed. Выключенный контур перенормирует веса
+  # (правило 7), а не работает штрафом. Включить обратно, когда заявку одобрят
+  # и REDDIT_CLIENT_ID/SECRET появятся в .env.
+  reddit: false
   trends: false        # см. CLAUDE.md — официальный API в alpha, pytrends нерабочий
   competition: true
   clone_hunter: true
