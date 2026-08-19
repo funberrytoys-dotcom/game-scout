@@ -21,20 +21,29 @@ from collections.abc import Iterable, Mapping, Sequence
 from .scoring import blend
 from .signals import clamp
 
+# Минимальная доля веса, при которой балл ещё сравним с баллом, посчитанным
+# по всем компонентам. Ниже — не выставляем ничего.
+MIN_COVERAGE = 0.5
+
 
 def _norm(tags: Iterable[str]) -> set[str]:
     return {str(t).strip().lower() for t in tags if t}
 
 
-def solo_fit(tags: Iterable[str], config: Mapping[str, object]) -> float:
+def solo_fit(tags: Iterable[str], config: Mapping[str, object]) -> float | None:
     """0..1: насколько игра в принципе подъёмна одному человеку.
 
     Считается по тегам, а не по описанию: тег ставят игроки, и «Co-op»
     у них означает именно кооператив, а не слово из маркетингового текста.
+
+    Без тегов — None, а не 0.5. Середина шкалы такое же выдуманное число,
+    как ноль: она превращает незнание в утверждение «пригодность средняя»
+    и тянет игру в середину списка вместо того, чтобы честно убрать её
+    из ранжирования.
     """
     present = _norm(tags)
     if not present:
-        return 0.5  # тегов нет — не наказываем и не поощряем
+        return None
 
     blockers = _norm(config.get("blockers", []))  # type: ignore[arg-type]
     heavy = _norm(config.get("heavy", []))  # type: ignore[arg-type]
@@ -107,11 +116,22 @@ def score_game(
         "trend": trend,
         "quality": quality,
     }
-    total = blend(components, dict(config.get("weights", {})))  # type: ignore[arg-type]
+    # Тренд обязателен. Балл сортирует очередь прототипов по вероятности
+    # успеха, а у игры без ряда снимков нет ни одного свидетельства спроса —
+    # подтвердить эту вероятность ей нечем. Пустой результат честнее, чем
+    # место в топе, полученное за отсутствие данных.
+    if trend is None:
+        total = None
+    else:
+        total = blend(
+            components,
+            dict(config.get("weights", {})),  # type: ignore[arg-type]
+            min_coverage=MIN_COVERAGE,
+        )
 
     return {
         "solo_score": None if total is None else round(total * 100, 2),
         "build_score": None if build is None else round(build * 100, 2),
-        "solo_fit_score": round(fit * 100, 2),
+        "solo_fit_score": None if fit is None else round(fit * 100, 2),
         "trend_score": None if trend is None else round(trend * 100, 2),
     }

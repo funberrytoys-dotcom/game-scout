@@ -272,3 +272,19 @@ def test_declining_measured_from_own_peak():
 def test_rising_streak():
     assert signals.rising_streak([10, 20, 30, 40]) == 3
     assert signals.rising_streak([10, 20, 5, 30]) == 1
+
+
+def test_blend_respects_coverage_floor():
+    """Пол покрытия: мало данных — нет балла.
+
+    Перенормировка честна, пока присутствует существенная доля веса.
+    Когда из четырёх компонент осталась одна, балл несравним с посчитанным
+    по всем четырём, и в общем списке наверх выходит наименее известная игра.
+    """
+    weights = {"a": 0.4, "b": 0.3, "c": 0.2, "d": 0.1}
+    only_one = {"a": None, "b": None, "c": None, "d": 1.0}
+    assert scoring.blend(only_one, weights) == pytest.approx(1.0)
+    assert scoring.blend(only_one, weights, min_coverage=0.5) is None
+
+    enough = {"a": 0.5, "b": 0.5, "c": None, "d": None}
+    assert scoring.blend(enough, weights, min_coverage=0.5) == pytest.approx(0.5)

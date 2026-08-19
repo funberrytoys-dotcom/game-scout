@@ -32,9 +32,12 @@ def test_heavy_tags_lower_but_do_not_kill():
     assert light > heavy > 0.1
 
 
-def test_missing_tags_are_neutral():
-    # Тегов нет — это незнание, а не приговор.
-    assert solo.solo_fit([], CONFIG) == 0.5
+def test_missing_tags_give_no_verdict():
+    # Тегов нет — это незнание. Раньше здесь возвращалась середина шкалы,
+    # и незнание превращалось в утверждение «пригодность средняя»: игра
+    # получала 50 из воздуха и уезжала в середину списка. Незнание должно
+    # называться незнанием.
+    assert solo.solo_fit([], CONFIG) is None
 
 
 def test_tags_are_case_insensitive():
@@ -117,3 +120,47 @@ def test_score_stays_in_range():
         acceleration=-1.0, positive_percent=0, config=CONFIG,
     )
     assert 0 <= worst["solo_score"] < best["solo_score"] <= 100
+
+
+# ---------------------------------------------------------------------------
+# Пол покрытия: балл не выставляется, пока данных слишком мало
+# ---------------------------------------------------------------------------
+
+
+def test_score_requires_trend():
+    # Очередь прототипов сортируется по вероятности успеха. У игры без ряда
+    # снимков нет ни одного свидетельства спроса — ей нечем эту вероятность
+    # подтвердить, и в ранжировании ей делать нечего.
+    r = solo.score_game(
+        tags=["Singleplayer", "2D", "Puzzle"], build_priors=[9],
+        velocity_pct=None, acceleration=None, positive_percent=95, config=CONFIG,
+    )
+    assert r["trend_score"] is None
+    assert r["solo_score"] is None
+
+
+def test_score_none_when_only_trend_and_quality_known():
+    # Без тегов и без механик остаются тренд и оценка игроков — 0.35 веса
+    # из 1.0. Такой балл несравним с посчитанным по всем компонентам.
+    r = solo.score_game(
+        tags=[], build_priors=[],
+        velocity_pct=0.9, acceleration=0.5, positive_percent=95, config=CONFIG,
+    )
+    assert r["solo_fit_score"] is None
+    assert r["build_score"] is None
+    assert r["solo_score"] is None
+
+
+def test_known_game_still_scores_above_unknown_one():
+    # Главный симптом бага: игра, про которую мы не знаем ничего, обгоняла
+    # честно посчитанную. Теперь она просто не участвует.
+    known = solo.score_game(
+        tags=["Singleplayer", "2D", "Puzzle"], build_priors=[9],
+        velocity_pct=0.5, acceleration=None, positive_percent=90, config=CONFIG,
+    )
+    unknown = solo.score_game(
+        tags=[], build_priors=[],
+        velocity_pct=1.0, acceleration=1.0, positive_percent=100, config=CONFIG,
+    )
+    assert known["solo_score"] is not None
+    assert unknown["solo_score"] is None

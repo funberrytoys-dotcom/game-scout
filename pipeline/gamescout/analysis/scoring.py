@@ -16,6 +16,7 @@ def _weighted(
     weights: Mapping[str, float],
     *,
     renormalize_on_missing: bool = True,
+    min_coverage: float = 0.0,
 ) -> float | None:
     """Взвешенная сумма с честной перенормировкой.
 
@@ -39,18 +40,31 @@ def _weighted(
         # строгий режим: без всех компонент балл не считаем
         return None
 
+    # Пол покрытия. Перенормировка честна, пока присутствует существенная
+    # доля веса. Когда из четырёх компонент осталась одна, балл перестаёт
+    # быть сравнимым с баллом, посчитанным по всем четырём: в общем списке
+    # наверх выходит не лучшая игра, а та, про которую мы меньше всего знаем.
+    # Замеряно на выдаче 19.08.2026: у игр с одной посчитанной компонентой
+    # медиана балла 81 против 57 у посчитанных по трём.
+    declared = sum(weights.values())
+    if min_coverage > 0 and declared > 0 and total_weight / declared < min_coverage:
+        return None
+
     return sum(v * w for v, w in present.values()) / total_weight
 
 
 def blend(
-    components: Mapping[str, float | None], weights: Mapping[str, float]
+    components: Mapping[str, float | None],
+    weights: Mapping[str, float],
+    *,
+    min_coverage: float = 0.0,
 ) -> float | None:
     """Взвешенная сумма с перенормировкой — публичная обёртка над _weighted.
 
     Нужна другим модулям: правило «отсутствующая компонента перераспределяет
     вес, а не обнуляет балл» должно быть одно на весь проект.
     """
-    return _weighted(components, weights)
+    return _weighted(components, weights, min_coverage=min_coverage)
 
 
 def trend_score(
